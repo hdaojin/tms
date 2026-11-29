@@ -71,6 +71,6 @@ class PlanMemberTable(PlanCandidateTable):
                                            verbose_name="操作", orderable=False)
 
     class Meta(PlanCandidateTable.Meta):
-        fields = ("first_name", "roles", "birth_date", "age", "join_date", "participating", "member_actions")
+        fields = ("first_name", "roles", "birth_date", "age", "join_date", "leave_date", "participating", "member_actions")
         sequence = fields
-        exclude = (*PlanCandidateTable.Meta.exclude, "selection")
+        exclude = (*[field for field in PlanCandidateTable.Meta.exclude if field != "leave_date"], "selection")

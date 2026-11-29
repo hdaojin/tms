@@ -185,8 +185,6 @@ def preview(plan, user, command):
                     "title": title,
                     "overview": command.get("overview", ""),
                     "skills": [],
-                    "assign_all": True,
-                    "competitors": [],
                 }
                 payload.append(
                     {

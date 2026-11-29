@@ -9,6 +9,7 @@ from django.db.models import Case, IntegerField, Prefetch, When
 from django.forms import formset_factory
 from django.http import HttpResponse, JsonResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render as django_render
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from . import scheduling as service
@@ -172,10 +173,13 @@ class PlanDetailView(TrainingPlanDetailView):
         if context["can_see_management"]:
             from accounts.services.users import annotate_identity_labels
             from django.contrib.auth import get_user_model
+            from django.utils import timezone
+
+            from .participation import competitors_for_date
 
             plan = self.object
             members = get_user_model().objects.filter(
-                pk__in=plan.participants.filter(is_active=True).values("user_id")
+                pk__in=competitors_for_date(plan, timezone.localdate())
             ).order_by("last_name", "first_name", "pk")
             context["participant_groups"] = [
                 ("负责教练", annotate_identity_labels(plan.responsible_coaches.order_by("last_name", "first_name", "pk"))),
@@ -631,9 +635,7 @@ def _task_form_values(form, request):
     values = dict(form.cleaned_data)
     values["coach_link"] = normalize_task_note_link(values["coach_link"], request)
     values["skills"] = list(values["skills"].values_list("pk", flat=True))
-    values["competitors"] = list(values["competitors"].values_list("pk", flat=True))
-    if values["assign_all"]:
-        values.pop("competitors")
+    values.pop("full_task_form", None)
     return values
 
 
@@ -670,13 +672,11 @@ def task_edit(request, slot_pk=None, pk=None):
     if request.method == "POST" and form.is_valid():
         try:
             values = _task_form_values(form, request)
-            if task and "assignment_configured" not in request.POST:
+            if task and "full_task_form" not in request.POST:
                 # 精简提交仅更新明确提供的字段，不能清空原技能或重取全体名单。
                 values = {key: value for key, value in values.items() if key in request.POST or key in request.FILES}
-            if values.get("assign_all"):
-                values.pop("competitors", None)
             result = service.save_slot_task(
-                slot, request.user, values, task=task, publish=request.POST.get("action") == "publish",
+                slot, request.user, values, task=task,
                 consultation_confirmed=consultation_confirmed,
             )
             if isinstance(result, TrainingScheduleChange):
@@ -685,6 +685,9 @@ def task_edit(request, slot_pk=None, pk=None):
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
+            if request.POST.get("action") == "publish" and task.status == "draft":
+                url = reverse("training:publish_single_task", args=[slot.day.training_plan_id, task.pk])
+                return HttpResponse(headers={"HX-Redirect": url}) if request.htmx else redirect(url)
             if request.htmx:
                 approval_required = service.task_edit_requires_approval(request.user, task)
                 form = SlotTaskForm(instance=task, slot=slot, approval_required=approval_required)
@@ -720,20 +723,10 @@ def task_action(request, pk):
     task = get_object_or_404(visible_training_tasks_for(request.user), pk=pk)
     try:
         if request.POST.get("action") == "publish":
-            service.save_slot_task(
-                task.schedule_slot, request.user, {"reason": request.POST.get("reason", "")}, task=task, publish=True,
-                consultation_confirmed=request.POST.get("consultation_confirmed") == "1",
-            )
+            url = reverse("training:publish_single_task", args=[task.training_plan_id, task.pk])
+            return HttpResponse(headers={"HX-Redirect": url}) if request.htmx else redirect(url)
         elif request.POST.get("action") == "cancel":
             service.cancel_task(task, request.user, request.POST.get("reason", ""))
-        elif request.POST.get("action") == "assign":
-            ids = request.POST.getlist("competitors")
-            if any(not value.isdigit() for value in ids):
-                raise ValidationError("选手名单不正确。")
-            service.assign_competitors(
-                task, request.user, selected={int(value) for value in ids}, reason=request.POST.get("reason", ""),
-                consultation_confirmed=request.POST.get("consultation_confirmed") == "1",
-            )
         else:
             raise ValidationError("不支持的任务操作。")
     except ValidationError as exc:
@@ -805,46 +798,6 @@ def task_skills(request, pk):
             "form": form, "task": task, "plan": task.training_plan, "is_fragment": bool(request.htmx),
             "approval_required": approval_required, "consultation_confirmed": consultation_confirmed,
         },
-    )
-
-
-@require_GET
-def task_competitor_search(request, pk):
-    slot = _slot(request.user, pk)
-    if not (service.can_fill(request.user, slot) or service.can_fill(request.user, slot, create=True)):
-        raise PermissionDenied
-    q = request.GET.get("q", "").strip()[:100]
-    try:
-        page = max(1, min(int(request.GET.get("page", 1)), 10000))
-    except ValueError:
-        page = 1
-    users = (
-        slot.day.training_plan.participants.filter(is_active=True)
-        .select_related("user")
-        .order_by("user__last_name", "user__first_name", "user_id")
-    )
-    if q:
-        from accounts.services.users import user_name_search_ids
-        from django.contrib.auth import get_user_model
-
-        candidates = get_user_model().objects.filter(pk__in=users.values("user_id"))
-        users = users.filter(user_id__in=user_name_search_ids(candidates, q))
-    else:
-        users = users.none()
-    rows = list(users[(page - 1) * 20 : page * 20 + 1])
-    from accounts.services.users import annotate_identity_labels, get_user_full_info
-    from django.contrib.auth import get_user_model
-
-    visible = get_user_model().objects.filter(pk__in=slot.day.training_plan.participants.filter(
-        is_active=True).values("user_id"))
-    labels = {person.pk: person for person in annotate_identity_labels(visible)}
-    return JsonResponse(
-        {
-            "results": [{"id": member.user_id, "label": get_user_full_info(labels[member.user_id]),
-                         **({"invalid": True} if labels[member.user_id].identity_invalid else {})}
-                        for member in rows[:20]],
-            "has_more": len(rows) > 20,
-        }
     )
 
 

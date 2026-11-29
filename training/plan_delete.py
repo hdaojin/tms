@@ -10,6 +10,7 @@ from django.db.models import Q
 
 from .log_exemptions import ACTIONS as LOG_EXEMPTION_ACTIONS
 from .models import TaskExecution, TrainingChangeRecord, TrainingPlan, TrainingTask
+from .participation_ranges import ACTION as PARTICIPATION_RANGE_ACTION
 from .scheduling import privileged
 
 
@@ -24,7 +25,8 @@ PUBLICATION_HISTORY = Q(task__isnull=True) & (
     | Q(action="撤回发布", after__层级__in=("plan", "schedule"))
 )
 LOG_EXEMPTION_HISTORY = Q(task__isnull=True, action__in=LOG_EXEMPTION_ACTIONS.values())
-ARCHIVABLE_HISTORY = PUBLICATION_HISTORY | LOG_EXEMPTION_HISTORY
+PARTICIPATION_RANGE_HISTORY = Q(task__isnull=True, action=PARTICIPATION_RANGE_ACTION)
+ARCHIVABLE_HISTORY = PUBLICATION_HISTORY | LOG_EXEMPTION_HISTORY | PARTICIPATION_RANGE_HISTORY
 
 
 def blocked_reason(plan):
@@ -65,6 +67,7 @@ def preview(plan, user):
         "people": len(people), "days": days, "tasks": len(tasks), "digest": digest,
         "publication_records": plan.change_records.filter(PUBLICATION_HISTORY).count(),
         "log_exemption_records": plan.change_records.filter(LOG_EXEMPTION_HISTORY).count(),
+        "participation_range_records": plan.change_records.filter(PARTICIPATION_RANGE_HISTORY).count(),
     }
 
 
@@ -78,7 +81,7 @@ def execute(plan, user, digest):
         raise ValidationError("训练计划内容已变化，请重新预览。")
     try:
         records = TrainingChangeRecord._base_manager.filter(training_plan=current)
-        if result["publication_records"] or result["log_exemption_records"]:
+        if result["publication_records"] or result["log_exemption_records"] or result["participation_range_records"]:
             snapshot = {
                 "id": current.pk, "title": current.title, "training_cycle_id": current.training_cycle_id,
                 "start_date": current.start_date.isoformat(), "end_date": current.end_date.isoformat(),

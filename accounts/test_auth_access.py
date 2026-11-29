@@ -71,6 +71,13 @@ class LoginRequiredMiddlewareAccessTests(TestCase):
 
 
 class SignupTests(TestCase):
+    def test_signup_page_shows_current_username_requirements(self):
+        response = self.client.get(reverse("accounts:signup"))
+
+        self.assertContains(response, 'id="id_username_helptext"')
+        self.assertContains(response, "必填。用户名须为 3～32 个字符，只能使用英文字母、数字和下划线（_）。")
+        self.assertNotContains(response, "150个字符")
+
     def test_superuser_can_copy_signup_link_and_valid_code_together(self):
         self.client.force_login(User.objects.create_superuser("invite-admin"))
         url = reverse("accounts:generate_invitation")
@@ -95,7 +102,7 @@ class SignupTests(TestCase):
 
         self.assertNotContains(self.client.get(url), 'name="name_disambiguation"')
         response = self.client.post(url, {
-            "username": "new-user",
+            "username": "A_1",
             "last_name": "张",
             "first_name": "伟",
             "password1": "R7-unique-test-password",
@@ -105,9 +112,43 @@ class SignupTests(TestCase):
         })
 
         self.assertTemplateUsed(response, "accounts/signup_done.html")
-        user = User.objects.get(username="new-user")
+        user = User.objects.get(username="A_1")
         self.assertFalse(user.is_active)
         self.assertEqual(user.profile.name_disambiguation, "")
+
+    def test_signup_enforces_username_format_and_length(self):
+        actor = User.objects.create_superuser("signup-format-admin")
+        invitation, code = issue_registration_invitation(actor=actor, hours=2, max_uses=1)
+        url = reverse("accounts:signup")
+        signup_data = {
+            "last_name": "张",
+            "first_name": "伟",
+            "password1": "R7-unique-test-password",
+            "password2": "R7-unique-test-password",
+            "invitation_code": code,
+        }
+
+        invalid_usernames = (
+            ("中文名", "invalid"),
+            ("Ａbc", "invalid"),
+            ("new-user", "invalid"),
+            ("ab", "min_length"),
+            ("a" * 33, "max_length"),
+        )
+        for username, error_code in invalid_usernames:
+            with self.subTest(username=username):
+                response = self.client.post(url, {**signup_data, "username": username})
+                self.assertTemplateUsed(response, "accounts/signup.html")
+                self.assertTrue(response.context["form"].has_error("username", error_code))
+                self.assertFalse(User.objects.filter(username=username).exists())
+
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.used_count, 0)
+
+        username = "User_" + "1" * 27
+        response = self.client.post(url, {**signup_data, "username": username})
+        self.assertTemplateUsed(response, "accounts/signup_done.html")
+        self.assertTrue(User.objects.filter(username=username).exists())
 
 
 class RememberMeLoginTests(TestCase):

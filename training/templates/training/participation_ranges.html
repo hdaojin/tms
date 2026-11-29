@@ -1,0 +1,117 @@
+{% extends "layouts/app.html" %}
+{% load static %}
+{% block content %}
+  <div class="space-y-4">
+    <section class="card border border-base-300 bg-base-100 shadow-sm">
+      <div class="card-body">
+        <h2 class="card-title">{{ plan.title }}</h2>
+        {% for error in errors %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endfor %}
+        {% if not token %}
+          <form method="post" class="space-y-4" data-participation-roster>
+            {% csrf_token %}
+            {% include "components/form_errors.html" %}
+            <div class="grid gap-4 md:grid-cols-2">
+              {% include "components/field.html" with field=form.start %}
+              {% include "components/field.html" with field=form.end %}
+            </div>
+            <noscript><button class="btn btn-outline" type="submit" name="stage" value="choices">按日期加载名单</button></noscript>
+            {% partial participant_choices %}
+            {% include "components/field.html" with field=form.reason %}
+            <button class="btn btn-primary" type="submit">预览调整</button>
+          </form>
+        {% endif %}
+        {% if snapshot %}
+          <h3 class="font-semibold">调整预览 · {{ snapshot.params.start }} 至 {{ snapshot.params.end }}</h3>
+          <p>区间参与名单（{{ snapshot.names|length }} 人） {{ snapshot.names|join:"、"|default:"无人参加" }}</p>
+          {% if snapshot.params.reason %}<p>依据 {{ snapshot.params.reason|linebreaksbr }}</p>{% endif %}
+          {% if not token %}<p class="alert alert-error" role="alert">所选区间存在冲突。请核对下方日期和记录后重新预览。</p>{% endif %}
+          {% if snapshot.rows %}<div class="overflow-x-auto">
+            <table class="table">
+              <thead>
+                <tr><th>日期</th><th>选手</th><th>参与状态</th><th>任务分配</th><th>日志影响</th><th>冲突</th></tr>
+              </thead>
+              <tbody>
+                {% for row in snapshot.rows %}
+                  <tr>
+                    <td>{{ row.day }}</td>
+                    <td>{{ row.name }}</td>
+                    <td>{{ row.before }} → {{ row.after }}{% if row.overrides %}（覆盖原调整）{% endif %}</td>
+                    <td>
+                      {% for task in row.tasks %}
+                        <div>{% if row.participates %}补分配{% else %}撤销{% endif %} · {{ task.period }} · {{ task.title }}</div>
+                      {% empty %}—{% endfor %}
+                    </td>
+                    <td>
+                      {% if row.submitted %}<div>已交，保留原日志</div>{% endif %}
+                      {% if row.required_delta > 0 %}<div>新增应交</div>{% elif row.required_delta < 0 %}<div>取消应交</div>{% endif %}
+                      {% if row.missing_delta > 0 %}<div>新增欠交</div>{% elif row.missing_delta < 0 %}<div>取消欠交</div>{% endif %}
+                      {% if not row.submitted and not row.required_delta and not row.missing_delta %}—{% endif %}
+                    </td>
+                    <td>{% for conflict in row.conflicts %}<div class="text-error">{{ conflict }}</div>{% empty %}—{% endfor %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>{% else %}<p>区间内各日的参与人员及任务分配一致。</p>{% endif %}
+        {% endif %}
+        {% if token %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="stage" value="confirm">
+            <input type="hidden" name="token" value="{{ token }}">
+            <button class="btn btn-primary" type="submit">确认调整</button>
+            <a class="btn btn-ghost" href="{{ request.path }}?start={{ snapshot.params.start }}&amp;end={{ snapshot.params.end }}">返回填写</a>
+          </form>
+        {% endif %}
+        <a class="link" href="{% url 'training:plan_members' plan.pk %}#participants">返回计划人员管理</a>
+      </div>
+    </section>
+    <section id="participation-history" class="card border border-base-300 bg-base-100 shadow-sm">
+      <div class="card-body">
+        <h2 class="card-title">历史记录</h2>
+        <p><a class="link" href="{% url 'training:historical_rosters' plan.pk %}">历史应交选手名单</a>用于原名单无法核定的旧训练日。</p>
+        {% for record in history %}
+          <article class="border-b border-base-300 pb-4">
+            <h3 class="font-semibold">{{ record.after.start }} 至 {{ record.after.end }} · {% if record.after.replace %}确认完整名单{% elif record.after.participates %}增加{% else %}移除{% endif %}</h3>
+            <p>{{ record.after.names|join:"、"|default:"无人参加" }}</p>
+            {% if record.reason %}<p>依据 {{ record.reason|linebreaksbr }}</p>{% endif %}
+            <p>确认 {{ record.actor.display_name }} · {{ record.created_at|date:"Y-m-d H:i:s" }}</p>
+          </article>
+        {% empty %}
+          <p>暂无日期区间调整。</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+{% endblock %}
+
+{% block extra_js %}
+  {{ block.super }}
+  <script defer src="{% static 'js/training-participation-roster.js' %}"></script>
+{% endblock %}
+
+{% partialdef participant_choices %}
+  <div id="participation-choices" class="space-y-3">
+    {% if form.range_key %}
+      <input type="hidden" name="roster_range" value="{{ form.range_key }}">
+      <p>勾选的选手将参加区间内的每一天，起止日期均包含在内。</p>
+      {% if form.mixed_rosters %}<p role="status">所选区间的名单随日期变化，请重新勾选完整名单。</p>
+      {% elif form.incomplete_rosters %}<p role="status">区间内有历史名单待核定，请确认实际参加的选手。</p>{% endif %}
+      {% if form.fields.users.choices %}
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline btn-sm" data-roster-select="all" hidden>全选</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-roster-select="none" hidden>取消全选</button>
+        </div>
+      {% endif %}
+      {% include "components/field.html" with field=form.users %}
+      {% if not form.fields.users.choices %}<p>所选区间没有可勾选的选手。</p>{% endif %}
+      {% if form.blocked_users %}
+        <p>以下选手在所选区间内无法全程参加</p>
+        <ul class="list-disc pl-5">
+          {% for name, reason in form.blocked_users %}<li>{{ name }} · {{ reason }}</li>{% endfor %}
+        </ul>
+      {% endif %}
+      {% include "components/field.html" with field=form.empty %}
+    {% else %}<p role="status">{{ form.range_error }}</p>{% endif %}
+  </div>
+{% endpartialdef %}

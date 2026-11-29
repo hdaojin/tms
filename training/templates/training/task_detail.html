@@ -1,39 +1,186 @@
-{% extends "layouts/app.html" %}{% load date_display static %}
-{% block content %}<div id="task-content" hx-disinherit="hx-select hx-swap" class="space-y-4" hx-get="{{ request.path }}" hx-trigger="scheduleChanged from:body" hx-select="#task-content" hx-swap="outerHTML">
-<section class="card border border-base-300"><div class="card-body"><h2 class="card-title">{{ task.title }}</h2><p><a class="link" href="{% url 'training:plan_detail' task.training_plan_id %}">{{ task.training_plan.title }}</a> · {{ task.planned_date|keep_date_parts }} · {% if all_day_tasks %}全天{% elif task.schedule_slot %}{{ task.schedule_slot.get_period_display }}{% else %}历史未分时段{% endif %} · {{ task.get_status_display }}</p><p>创建人：{{ task.created_by.display_name }}</p>
-{% if task.subtasks %}<h3 class="font-semibold">子任务</h3><ol class="list-decimal pl-5">{% for item in task.subtasks %}<li>{{ item.title }}</li>{% endfor %}</ol>{% endif %}
-{% if task.requirements or task.overview %}
-  <dl class="space-y-3">
-    {% if task.requirements %}{% include 'components/detail_field.html' with label="训练目标" value=task.requirements multiline=True %}{% endif %}
-    {% if task.overview %}
-      {% if task.schedule_slot_id %}
-        {% include 'components/detail_field.html' with label="训练内容概述" value=task.overview multiline=True %}
-      {% else %}
-        <div class="fieldset">
-          <dt class="fieldset-legend">训练内容概述</dt>
-          <dd class="prose max-w-none">{{ description_html|safe }}</dd>
+{% extends "layouts/app.html" %}
+{% load date_display static %}
+
+{% block page_header %}{% endblock %}
+
+{% block content %}
+  <div id="task-content" class="space-y-4" hx-disinherit="hx-select hx-swap"
+       hx-get="{{ request.get_full_path }}" hx-trigger="scheduleChanged from:body"
+       hx-select="#task-content" hx-swap="outerHTML">
+    {% include "partials/page_header.html" with wrap_title=True %}
+
+    <section class="card border border-base-300 bg-base-100 shadow-sm" aria-label="任务安排">
+      <div class="card-body gap-3">
+        <div class="flex flex-wrap gap-2">
+          {% include "training/task_status_badges.html" with task=task slot=status_slot only %}
         </div>
-      {% endif %}
+        <a class="link wrap-break-word self-start" href="{% url 'training:plan_detail' task.training_plan_id %}">{{ task.training_plan.title }}</a>
+        <div class="flex flex-wrap gap-x-3 gap-y-1 text-sm text-base-content/70">
+          <time datetime="{{ task.planned_date|date:'Y-m-d' }}">{{ task.planned_date|keep_date_parts }}</time>
+          <span>{% if all_day_tasks %}全天{% elif task.schedule_slot %}{{ task.schedule_slot.get_period_display }}{% else %}历史未分时段{% endif %}</span>
+        </div>
+
+        {% if can_edit and task.status != 'cancelled' or can_skills %}
+          <div class="flex flex-wrap gap-2">
+            {% if can_edit and task.status != 'cancelled' %}
+              <a class="btn btn-outline btn-sm" href="{% url 'training:task_edit' task.pk %}" hx-get="{% url 'training:task_edit' task.pk %}" hx-target="#schedule-editor">编辑任务</a>
+              {% if task.status == 'draft' and task.schedule_slot_id %}
+                <a class="btn btn-primary btn-sm" href="{% url 'training:publish_single_task' task.training_plan_id task.pk %}">预览发布</a>
+              {% endif %}
+            {% endif %}
+            {% if can_skills %}<a class="btn btn-outline btn-sm" href="{% url 'training:task_skills' task.pk %}" hx-get="{% url 'training:task_skills' task.pk %}" hx-target="#schedule-editor">维护技能关联</a>{% endif %}
+          </div>
+        {% endif %}
+        {% if can_edit and task.status == 'draft' %}
+          <details>
+            <summary class="cursor-pointer">取消任务（保留执行历史）</summary>
+            <form method="post" action="{% url 'training:task_action' task.pk %}" hx-post="{% url 'training:task_action' task.pk %}" hx-target="#schedule-editor" class="mt-2 flex flex-wrap gap-2">
+              {% csrf_token %}
+              <input class="input input-sm" name="reason" required placeholder="取消原因">
+              <button class="btn btn-error btn-sm" name="action" value="cancel">确认取消</button>
+            </form>
+          </details>
+        {% endif %}
+      </div>
+    </section>
+
+    <div class="grid items-start gap-4 xl:grid-cols-3">
+      <div class="min-w-0 space-y-4 xl:col-span-2">
+        {% if task.subtasks or task.requirements or task.overview or coach_attachments or task.coach_link %}
+          <section class="card border border-base-300 bg-base-100 shadow-sm" aria-labelledby="task-training-content">
+            <div class="card-body">
+              <h2 id="task-training-content" class="card-title">训练内容</h2>
+              <dl class="space-y-2">
+                {% if task.subtasks %}
+                  <div class="fieldset">
+                    <dt class="fieldset-legend">子任务</dt>
+                    <dd><ol class="list-decimal space-y-1 pl-5 text-sm">{% for item in task.subtasks %}<li class="wrap-break-word">{{ item.title }}</li>{% endfor %}</ol></dd>
+                  </div>
+                {% endif %}
+                {% if task.requirements %}{% include "components/detail_field.html" with label="训练目标" value=task.requirements multiline=True only %}{% endif %}
+                {% if task.overview %}
+                  {% if task.schedule_slot_id %}
+                    {% include "components/detail_field.html" with label="训练内容概述" value=task.overview multiline=True only %}
+                  {% else %}
+                    <div class="fieldset">
+                      <dt class="fieldset-legend">训练内容概述</dt>
+                      <dd class="prose max-w-none wrap-break-word">{{ description_html|safe }}</dd>
+                    </div>
+                  {% endif %}
+                {% endif %}
+                {% if coach_attachments %}
+                  <div class="fieldset">
+                    <dt class="fieldset-legend">教练任务附件</dt>
+                    <dd>
+                      <ul class="space-y-2 text-sm">
+                        {% for attachment in coach_attachments %}
+                          <li><a class="link wrap-break-word" href="{% url 'training:attachment_download' 'task' attachment.pk %}">{{ attachment.original_filename }}</a></li>
+                        {% endfor %}
+                      </ul>
+                    </dd>
+                  </div>
+                {% endif %}
+                {% if task.coach_link %}
+                  <div class="fieldset">
+                    <dt class="fieldset-legend">教练任务链接</dt>
+                    <dd><a class="link text-sm" href="{{ task.coach_link }}" target="_blank" rel="noopener noreferrer">打开教练任务链接</a></dd>
+                  </div>
+                {% endif %}
+              </dl>
+            </div>
+          </section>
+        {% endif %}
+
+        <section class="card border border-base-300 bg-base-100 shadow-sm" aria-labelledby="task-executions">
+          <div class="card-body">
+            <h2 id="task-executions" class="card-title">选手执行</h2>
+            {% if visible_executions %}
+              <ul class="divide-y divide-base-300">
+                {% for execution in visible_executions %}
+                  <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <span class="min-w-0 wrap-break-word">{{ execution.user.display_name }}</span>
+                    {% if execution.status == 'completed' %}
+                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-success" size_class="badge-sm" only %}
+                    {% elif execution.status == 'in_progress' %}
+                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-info" size_class="badge-sm" only %}
+                    {% elif execution.status == 'partially_completed' or execution.status == 'unfinished' %}
+                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-warning" size_class="badge-sm" only %}
+                    {% elif execution.status == 'blocked' or execution.status == 'cancelled' %}
+                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-error" size_class="badge-sm" only %}
+                    {% else %}
+                      {% include "components/badge.html" with label=execution.get_status_display variant_class="badge-outline" extra_class="text-base-content/70" size_class="badge-sm" only %}
+                    {% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="text-sm text-base-content/70">暂无可查看的执行记录。</p>
+            {% endif %}
+          </div>
+        </section>
+      </div>
+
+      <section class="card min-w-0 border border-base-300 bg-base-100 shadow-sm" aria-labelledby="task-associations">
+        <div class="card-body">
+          <h2 id="task-associations" class="card-title">任务关联</h2>
+          <dl class="space-y-3 text-sm">
+            <div>
+              <dt class="font-semibold">教练</dt>
+              <dd class="mt-1">
+                {% if task.schedule_slot.coaches_all %}
+                  全体
+                {% else %}
+                  {% for link in task.coach_links.all %}{{ link.user.display_name }}{% if not forloop.last %}、{% endif %}{% empty %}未指定教练{% endfor %}
+                {% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt class="font-semibold">技术领域</dt>
+              {% for link in task.domain_links.all %}<dd class="mt-1 wrap-break-word">{{ link.technical_domain }} · {{ link.get_role_display }}</dd>{% empty %}<dd class="mt-1 text-base-content/70">未关联技术领域</dd>{% endfor %}
+            </div>
+            <div>
+              <dt class="font-semibold">技能</dt>
+              {% for link in task.skill_links.all %}<dd class="mt-1 wrap-break-word">{{ link.skill }} · {{ link.get_role_display }}</dd>{% empty %}<dd class="mt-1 text-base-content/70">暂未关联技能，可后续补充。</dd>{% endfor %}
+            </div>
+            <div class="border-t border-base-300 pt-3">
+              <dt class="text-base-content/60">创建人</dt>
+              <dd class="mt-1">{{ task.created_by.display_name|default:"—" }}</dd>
+            </div>
+            {% include "components/record_timestamps.html" with created_at=task.created_at updated_at=task.updated_at timestamp_wrapper_class="space-y-1" only %}
+          </dl>
+        </div>
+      </section>
+    </div>
+
+    {% if task_history %}
+      <section class="card border border-base-300 bg-base-100 shadow-sm" aria-labelledby="task-history">
+        <div class="card-body">
+          <h2 id="task-history" class="card-title">修改历史</h2>
+          <div class="divide-y divide-base-300">
+            {% for record in task_history %}
+              <details class="py-2 text-sm">
+                <summary class="cursor-pointer wrap-break-word">{{ record.created_at|date:'Y-m-d H:i:s' }} · {{ record.actor.display_name }} · {{ record.action }}</summary>
+                {% if record.reason %}<p class="mt-2">{{ record.reason }}</p>{% endif %}
+                <pre class="mt-2 whitespace-pre-wrap wrap-break-word">{{ record.display_diff }}</pre>
+              </details>
+            {% endfor %}
+          </div>
+        </div>
+      </section>
     {% endif %}
-  </dl>
-{% endif %}
-<dl>{% include 'components/record_timestamps.html' with created_at=task.created_at updated_at=task.updated_at %}</dl>
-<div class="flex flex-wrap gap-2">{% if can_edit and task.status != 'cancelled' %}<a class="btn btn-outline btn-sm" href="{% url 'training:task_edit' task.pk %}" hx-get="{% url 'training:task_edit' task.pk %}" hx-target="#schedule-editor">编辑任务 / 调整选手</a>{% if task.status == 'draft' %}<form method="post" action="{% url 'training:task_action' task.pk %}" hx-post="{% url 'training:task_action' task.pk %}" hx-target="#schedule-editor">{% csrf_token %}{% if task.is_locked %}<input class="input input-sm" name="reason" required placeholder="过期发布原因和实际执行情况">{% endif %}<button class="btn btn-primary btn-sm" name="action" value="publish">{% if task.is_locked %}申请发布{% else %}确认发布并分配选手{% endif %}</button></form>{% endif %}{% endif %}
-{% if can_skills %}<a class="btn btn-outline btn-sm" href="{% url 'training:task_skills' task.pk %}" hx-get="{% url 'training:task_skills' task.pk %}" hx-target="#schedule-editor">维护技能关联</a>{% endif %}</div>
-{% if can_edit and task.status == 'draft' %}<details><summary class="cursor-pointer">取消任务（保留执行历史）</summary><form method="post" action="{% url 'training:task_action' task.pk %}" hx-post="{% url 'training:task_action' task.pk %}" hx-target="#schedule-editor" class="flex flex-wrap gap-2">{% csrf_token %}<input class="input input-sm" name="reason" required placeholder="取消原因"><button class="btn btn-error btn-sm" name="action" value="cancel">确认取消</button></form></details>{% endif %}
-</div></section>
-<div class="grid gap-4 lg:grid-cols-3"><section class="card border border-base-300"><div class="card-body"><h3 class="card-title">技术领域</h3>{% for link in task.domain_links.all %}<span>{{ link.technical_domain }} · {{ link.get_role_display }}</span>{% empty %}<p>未关联技术领域</p>{% endfor %}</div></section><section class="card border border-base-300"><div class="card-body"><h3 class="card-title">技能</h3>{% for link in task.skill_links.all %}<span>{{ link.skill }} · {{ link.get_role_display }}</span>{% empty %}<p>暂未关联技能，可后续补充。</p>{% endfor %}</div></section><section class="card border border-base-300"><div class="card-body"><h3 class="card-title">教练</h3>{% if task.schedule_slot.coaches_all %}<span>全体</span>{% else %}{% for link in task.coach_links.all %}<span>{{ link.user.display_name }}</span>{% endfor %}{% endif %}</div></section></div>
-<section class="card border border-base-300"><div class="card-body"><h3 class="card-title">选手执行</h3>{% for execution in visible_executions %}<p>{{ execution.user.display_name }} · {{ execution.get_status_display }}</p>{% empty %}<p>暂无可查看的执行记录。</p>{% endfor %}</div></section>
-{% if task_history %}<section class="card border border-base-300"><div class="card-body"><h3 class="card-title">修改历史</h3>{% for record in task_history %}<details><summary>{{ record.created_at|date:'Y-m-d H:i:s' }} · {{ record.actor.display_name }} · {{ record.action }}</summary><p>{{ record.reason }}</p><pre class="whitespace-pre-wrap">{{ record.display_diff }}</pre></details>{% endfor %}</div></section>{% endif %}
-{% if perms.training.view_trainingtaskattachment or task.coach_link %}
-  <section class="card border border-base-300"><div class="card-body">
-    {% if perms.training.view_trainingtaskattachment %}
-      <h3 class="card-title">教练任务附件</h3>
-      {% for attachment in content_task.attachments.all %}<a class="link" href="{% url 'training:attachment_download' 'task' attachment.pk %}">{{ attachment.original_filename }}</a>{% empty %}<p>暂无附件。</p>{% endfor %}
-    {% endif %}
-    {% if task.coach_link %}<p><a class="link" href="{{ task.coach_link }}" target="_blank" rel="noopener noreferrer">打开教练任务链接</a></p>{% endif %}
-  </div></section>
-{% endif %}
-</div><dialog id="schedule-dialog" class="modal"><div class="modal-box w-11/12 max-w-5xl"><form method="dialog"><button class="btn btn-circle btn-ghost btn-sm absolute right-2 top-2" aria-label="关闭">×</button></form><div id="schedule-editor"></div></div><form method="dialog" class="modal-backdrop"><button>关闭</button></form></dialog>
+  </div>
+
+  <dialog id="schedule-dialog" class="modal">
+    <div class="modal-box w-11/12 max-w-5xl">
+      <form method="dialog"><button class="btn btn-circle btn-ghost btn-sm absolute right-2 top-2" aria-label="关闭">×</button></form>
+      <div id="schedule-editor"></div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
+  </dialog>
 {% endblock %}
-{% block extra_js %}<script src="{% static 'js/training-checklist-editor.js' %}" defer></script><script src="{% static 'meetings/recipients.js' %}" defer></script><script src="{% static 'js/training-schedule.js' %}" defer></script>{% endblock %}
+
+{% block extra_js %}
+  <script src="{% static 'js/training-checklist-editor.js' %}" defer></script>
+  <script src="{% static 'meetings/recipients.js' %}" defer></script>
+  <script src="{% static 'js/training-schedule.js' %}" defer></script>
+{% endblock %}

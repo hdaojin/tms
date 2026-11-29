@@ -7,6 +7,7 @@ from . import process_views
 from . import workbook_views
 from . import entry_views
 from . import plan_member_views
+from . import participation_range_views
 from . import historical_roster_views
 from . import log_exemption_views
 from . import log_ai_views
@@ -16,6 +17,7 @@ urlpatterns = [
     path("plans/<int:pk>/publish/", schedule_views.publish_plan, name="plan_publish"),
     path("plans/<int:pk>/board/", schedule_views.set_board_listing, name="plan_board_listing"),
     path("plans/<int:pk>/publish-tasks/", entry_views.publish_all_tasks, name="publish_all_tasks"),
+    path("plans/<int:pk>/publish-tasks/<int:task_id>/", entry_views.publish_all_tasks, name="publish_single_task"),
     path("plans/<int:pk>/clear/<str:action>/", entry_views.clear_plan, name="plan_clear"),
     path("plans/<int:pk>/delete/", entry_views.delete_plan, name="plan_delete"),
     path("plans/<int:pk>/entries/", entry_views.entry_operation, name="entry_operation"),
@@ -53,6 +55,7 @@ urlpatterns = [
          name="plan_log_exemption_search"),
     path("plans/<int:pk>/edit/", views.TrainingPlanUpdateView.as_view(), name="plan_edit"),
     path("plans/<int:pk>/members/", plan_member_views.PlanMembersView.as_view(), name="plan_members"),
+    path("plans/<int:pk>/members/participation/", participation_range_views.participation_ranges, name="participation_ranges"),
     path("plans/<int:pk>/members/history/", historical_roster_views.historical_rosters, name="historical_rosters"),
     path("plans/<int:pk>/members/staff/<str:role>/", plan_member_views.staff_action, name="plan_staff_action"),
     path("plans/<int:pk>/members/<int:member_pk>/remove/",
@@ -68,7 +71,6 @@ urlpatterns = [
     path("schedule-changes/<int:pk>/review/", schedule_views.review, name="schedule_review"),
     path("slots/<int:slot_pk>/tasks/create/", schedule_views.task_edit, name="slot_task_create"),
     path("slots/<int:pk>/tasks/clear/", schedule_views.clear_slot_tasks, name="slot_tasks_clear"),
-    path("slots/<int:pk>/competitors/", schedule_views.task_competitor_search, name="task_competitor_search"),
     path("slots/<int:pk>/skills/", schedule_views.task_skill_search, name="task_skill_search"),
     path("tasks/", schedule_views.legacy_task_list, name="task_list"),
     path("tasks/create/", schedule_views.legacy_task_create, name="task_create"),

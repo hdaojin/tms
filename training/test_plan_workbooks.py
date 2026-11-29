@@ -30,7 +30,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         )
         preview = self.client.post(url, {"file": upload})
         self.assertContains(preview, "确认导入")
-        self.assertContains(preview, "任务分配选手（2 人）")
+        self.assertContains(preview, "任务首次发布时按训练当天的参与名单分配")
         self.assertNotContains(preview, self.student.username)
         self.assertNotContains(preview, 'hx-post=')
         response = self.client.post(url, {"token": preview.context["token"]})
@@ -72,7 +72,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
 
                 records, payload = preview_import(self.plan, self.admin, upload)
                 self.assertEqual([record["status"] for record in records], ["成功"])
-                confirm_import(self.plan, self.admin, payload, self.members())
+                confirm_import(self.plan, self.admin, payload)
                 self.slot.refresh_from_db()
                 self.assertEqual(self.slot.kind, kind)
                 self.assertIsNone(self.slot.primary_domain_id)
@@ -98,7 +98,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         TrainingTask.objects.create(training_plan=self.plan, schedule_slot=self.slot, planned_date=self.plan.start_date,
                                     title="预览后新增", created_by=self.admin)
         with self.assertRaisesMessage(ValidationError, "已有任务"):
-            confirm_import(self.plan, self.admin, payload, self.members())
+            confirm_import(self.plan, self.admin, payload)
         self.assertEqual(self.plan.tasks.count(), 1)
 
     def empty_plan(self):
@@ -116,9 +116,6 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
                 slot.kind = "pending" if slot.is_configured else "unused"
                 slot.save()
         self.slot.refresh_from_db()
-
-    def members(self):
-        return list(self.plan.participants.filter(is_active=True).order_by("user_id").values_list("user_id", flat=True))
 
     def workbook(self, task="一个完整任务\n第二段说明"):
         workbook = load_workbook(BytesIO(build_plan_workbook(self.plan)))
@@ -161,13 +158,13 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.plan.participants.update(was_initial=False)
         records, payload = preview_import(self.plan, self.admin, self.workbook())
         self.assertEqual([record["status"] for record in records], ["成功"])
-        confirm_import(self.plan, self.admin, payload, self.members())
+        confirm_import(self.plan, self.admin, payload)
         task = self.plan.tasks.get()
         self.assertEqual(task.title, "一个完整任务")
         self.assertEqual(task.overview, "第二段说明")
         self.assertEqual(task.status, "draft")
         self.assertEqual(task.executions.count(), 0)
-        self.assertEqual(task.selected_competitors.count(), 2)
+        self.assertEqual(task.selected_competitors.count(), 0)
         self.assertIsNone(self.plan.schedule_published_at)
         self.slot.refresh_from_db()
         self.assertEqual(self.slot.primary_domain_id, self.linux.pk)
@@ -192,7 +189,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.plan.participants.filter(user=self.student).update(is_active=False)
         task.refresh_from_db()
         scheduling.publish_slot_task(task, self.coach)
-        self.assertEqual(set(task.executions.values_list("user_id", flat=True)), {self.student.pk, self.student2.pk})
+        self.assertEqual(set(task.executions.values_list("user_id", flat=True)), {self.student2.pk})
 
     def test_confirm_rechecks_whole_plan_and_preserves_all_data(self):
         self.empty_plan()
@@ -201,7 +198,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         day.note = "预览后修改"
         day.save()
         with self.assertRaisesMessage(ValidationError, "已有值班或备注"):
-            confirm_import(self.plan, self.admin, payload, self.members())
+            confirm_import(self.plan, self.admin, payload)
         self.assertEqual(self.plan.tasks.count(), 0)
         self.slot.refresh_from_db()
         self.assertEqual(self.slot.kind, "pending")
@@ -233,7 +230,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         _, payload = preview_import(self.plan, self.admin, self.workbook())
         with patch("training.scheduling.save_slot_task", side_effect=ValidationError("失败")):
             with self.assertRaises(ValidationError):
-                confirm_import(self.plan, self.admin, payload, self.members())
+                confirm_import(self.plan, self.admin, payload)
         self.slot.refresh_from_db()
         self.assertEqual(self.slot.kind, "pending")
         self.assertFalse(self.plan.tasks.exists())
@@ -245,7 +242,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
                                           planned_date=self.plan.start_date, title="历史任务",
                                           status="cancelled", created_by=self.admin)
         _, payload = preview_import(self.plan, self.admin, self.workbook())
-        confirm_import(self.plan, self.admin, payload, self.members())
+        confirm_import(self.plan, self.admin, payload)
         old.refresh_from_db()
         self.assertEqual(old.status, "cancelled")
         self.assertEqual(self.plan.tasks.filter(status="draft").count(), 1)
@@ -255,7 +252,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         scheduler = self.person("other-scheduler", "coach")
         self.plan.schedulers.add(scheduler)
         _, payload = preview_import(self.plan, scheduler, self.workbook())
-        confirm_import(self.plan, scheduler, payload, self.members())
+        confirm_import(self.plan, scheduler, payload)
         self.assertEqual(self.plan.tasks.count(), 1)
         with self.assertRaises(PermissionDenied):
             preview_import(self.plan, self.student, self.workbook())
@@ -281,22 +278,23 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         _, payload = preview_import(self.plan, self.admin, self.workbook())
         self.plan.duty_personnel.add(self.student)
         with self.assertRaisesMessage(ValidationError, "值班人员已经变化"):
-            confirm_import(self.plan, self.admin, payload, self.members(), rosters)
+            confirm_import(self.plan, self.admin, payload, rosters=rosters)
         self.assertFalse(self.plan.tasks.exists())
 
-    def test_confirm_rechecks_initial_competitors_and_permission(self):
+    def test_confirm_rechecks_permission_and_allows_participant_changes(self):
         self.empty_plan()
         scheduler = self.person("changing-scheduler", "coach")
         self.plan.schedulers.add(scheduler)
         _, payload = preview_import(self.plan, scheduler, self.workbook())
-        members = self.members()
         self.plan.participants.filter(user=self.student).update(is_active=False)
-        with self.assertRaisesMessage(ValidationError, "参与选手已经变化"):
-            confirm_import(self.plan, scheduler, payload, members)
-        self.plan.participants.filter(user=self.student).update(is_active=True)
         from django.contrib.auth.models import Permission
-        scheduler.user_permissions.remove(Permission.objects.get(content_type__app_label="training", codename="add_trainingtask"))
+        permission = Permission.objects.get(content_type__app_label="training", codename="add_trainingtask")
+        scheduler.user_permissions.remove(permission)
         scheduler = type(scheduler).objects.get(pk=scheduler.pk)
         with self.assertRaises(PermissionDenied):
-            confirm_import(self.plan, scheduler, payload, members)
+            confirm_import(self.plan, scheduler, payload)
         self.assertFalse(self.plan.tasks.exists())
+        scheduler.user_permissions.add(permission)
+        scheduler = type(scheduler).objects.get(pk=scheduler.pk)
+        confirm_import(self.plan, scheduler, payload)
+        self.assertFalse(self.plan.tasks.get().selected_competitors.exists())

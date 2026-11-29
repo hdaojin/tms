@@ -6,6 +6,7 @@ from django.contrib.auth.models import Group
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.services.user_management import normalize_ids
@@ -176,10 +177,15 @@ def candidates(plan):
     return User.objects.filter(
         is_active=True, training_cycle_memberships__training_cycle_id=plan.training_cycle_id,
         training_cycle_memberships__role=TrainingCycleMember.Role.COMPETITOR,
-    ).exclude(training_plan_participations__in=plan.participants.filter(is_active=True))
+    ).filter(Q(profile__leave_date__isnull=True) | Q(profile__leave_date__gt=timezone.localdate())).exclude(
+        training_plan_participations__in=plan.participants.filter(is_active=True)
+    )
 
 
 def _state(plan, ids, operation):
+    from .participation import assignment_changes, assignment_tasks
+    from .participation_ranges import date_adjustments, roster_decision
+
     users = list(User.objects.filter(pk__in=ids).select_related("profile").order_by("pk"))
     participants = list(plan.participants.filter(user_id__in=ids).order_by("user_id"))
     if len(users) != len(ids):
@@ -193,24 +199,32 @@ def _state(plan, ids, operation):
     elif operation == "remove":
         if len(ids) != 1 or len(participants) != 1 or not participants[0].is_active:
             raise ValidationError("成员已退出或不属于本计划，请重新选择。")
-        check_roster_removal(plan, "participants", set(ids))
-        if plan.published_at and plan.participants.filter(is_active=True).count() <= 1:
-            raise ValidationError("已发布计划至少保留一名参与选手。")
     else:
         raise ValidationError("成员操作无效。")
+    now = timezone.now()
+    leaving = {user.pk: getattr(getattr(user, "profile", None), "leave_date", None) for user in users}
+    task_dates = list(assignment_tasks(plan).filter(schedule_slot__starts_at__gt=now)
+                      .order_by("schedule_slot__day__date").values_list("schedule_slot__day__date", flat=True).distinct())
+    decisions, _ = date_adjustments(plan, task_dates)
+    changes = assignment_changes(plan, set(ids), lambda user_id, day: (
+        roster_decision(decisions.get(day, {}), user_id) is None
+        and (operation == "remove" or not leaving[user_id] or day < leaving[user_id])
+    ), add=operation == "add", now=now)
     state = {
+        "date": timezone.localdate(now).isoformat(),
         "plan": [plan.training_cycle_id, plan.title],
-        "users": [[u.pk, u.last_name, u.first_name, u.is_active] for u in users],
+        "users": [[u.pk, u.last_name, u.first_name, u.is_active, str(leaving[u.pk])] for u in users],
         "participants": [[p.pk, p.user_id, p.is_active, p.updated_at.isoformat()] for p in participants],
+        "tasks": [[task.pk, user_id, task.updated_at.isoformat()] for task, user_id, _ in changes],
     }
-    return users, state
+    return users, state, changes
 
 
 def preview_members(*, actor, plan, ids, operation, return_query="", audience=""):
     plan = TrainingPlan.objects.get(pk=plan.pk)
     require_manager(actor, plan)
     ids = normalize_ids(ids)
-    users, state = _state(plan, ids, operation)
+    users, state, changes = _state(plan, ids, operation)
     token = signing.dumps({
         "actor": actor.pk, "plan": plan.pk, "ids": ids, "operation": operation,
         "state": state, "return_query": return_query,
@@ -218,6 +232,7 @@ def preview_members(*, actor, plan, ids, operation, return_query="", audience=""
     }, salt=SALT, compress=True)
     return {
         "token": token, "operation": operation, "return_query": return_query, "audience": audience,
+        "task_count": len({task.pk for task, _, _ in changes}),
         "rows": [{"name": get_user_display_name(u), "note": getattr(getattr(u, "profile", None), "name_disambiguation", "")}
                  for u in users],
     }
@@ -225,6 +240,8 @@ def preview_members(*, actor, plan, ids, operation, return_query="", audience=""
 
 @transaction.atomic
 def confirm_members(*, actor, plan, token):
+    from .participation import apply_assignment_changes, lock_member_executions
+
     try:
         data = signing.loads(token, salt=SALT, max_age=1800)
     except signing.BadSignature as exc:
@@ -232,11 +249,13 @@ def confirm_members(*, actor, plan, token):
     if data["actor"] != actor.pk or data["plan"] != plan.pk:
         raise ValidationError("操作名单与当前页面不符，请重新预览。")
     # 与周期成员维护保持用户、周期的锁顺序，再锁计划串行化成员变更。
-    list(User.objects.select_for_update().filter(pk__in=data["ids"]).order_by("pk"))
+    list(User.objects.select_for_update(no_key=True).filter(pk__in=data["ids"]).order_by("pk"))
     TrainingCycle.objects.select_for_update().get(pk=plan.training_cycle_id)
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
     actor = require_manager(actor, plan)
-    _users, state = _state(plan, data["ids"], data["operation"])
+    now = timezone.now()
+    lock_member_executions(plan, data["ids"], now)
+    _users, state, changes = _state(plan, data["ids"], data["operation"])
     if state != data["state"]:
         raise ValidationError("计划或所选成员状态已变化，请返回列表重新预览。")
     before = {"参与选手": sorted(plan.participants.filter(is_active=True).values_list("user_id", flat=True))}
@@ -259,5 +278,7 @@ def confirm_members(*, actor, plan, token):
             participant.is_active = False
             participant.save(update_fields=["is_active", "updated_at"])
     after["参与选手"] = sorted(plan.participants.filter(is_active=True).values_list("user_id", flat=True))
+    apply_assignment_changes(plan, actor, changes, add=data["operation"] == "add",
+                             reason="添加计划成员" if data["operation"] == "add" else "退出计划成员", now=now)
     audit(plan, actor, "添加计划成员" if data["operation"] == "add" else "退出计划成员", before=before, after=after)
     return data["return_query"]

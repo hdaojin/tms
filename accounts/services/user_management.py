@@ -187,6 +187,39 @@ def _changes(users, payload):
     return rows
 
 
+def _departure_changes(users, rows, payload, *, lock=False):
+    from django.utils import timezone
+    from training.models import TrainingCompetitorDeparture
+    from training.participation import departure_impact
+
+    if payload["operation"] not in ("set_leave_date", "clear_leave_date"):
+        return {}, [], None
+    new_date = date.fromisoformat(payload["leave_date"]) if payload["leave_date"] else None
+    dates = {}
+    for user, row in zip(users, rows, strict=True):
+        previous = getattr(getattr(user, "profile", None), "leave_date", None)
+        if not row["changed"] and previous and previous < timezone.localdate():
+            # 上线前的日期可原值确认，以显式更正早于上线日的统计。
+            requires_confirmation = not TrainingCompetitorDeparture.objects.filter(
+                user=user, applies_from__lte=previous,
+            ).exists()
+            row["changed"] = requires_confirmation
+            row["historical_confirmation"] = requires_confirmation
+        if row["changed"]:
+            dates[user.pk] = previous
+    return dates, departure_impact(dates, new_date, lock=lock), new_date
+
+
+def _departure_state(impacts):
+    return [
+        [plan.pk, plan.title, log_dates, [
+            [task.pk, task.title, task.updated_at.isoformat(), user_id, entry.pk if entry else None]
+            for task, user_id, entry in added + removed
+        ]]
+        for plan, added, removed, log_dates in impacts
+    ]
+
+
 def preview_users(*, actor, ids, payload):
     require_manager(actor)
     ids = normalize_ids(ids)
@@ -194,6 +227,16 @@ def preview_users(*, actor, ids, payload):
     users = _users(ids)
     rows = _changes(users, payload)
     state = _state(users, payload)
+    dates, impacts, _ = _departure_changes(users, rows, payload)
+    if dates:
+        state["training"] = _departure_state(impacts)
+    names = {user.pk: get_user_display_name(user) for user in users}
+    training = [{
+        "plan": plan.title,
+        "added": [(task, names[user_id]) for task, user_id, _ in added],
+        "removed": [(task, names[user_id]) for task, user_id, _ in removed],
+        "log_dates": [(names[user_id], days) for user_id, days in log_dates],
+    } for plan, added, removed, log_dates in impacts]
     role_operation = payload["operation"] in ("add_roles", "remove_roles")
     if role_operation:
         permissions = {role["pk"]: set(role["permissions"]) for role in state["roles"]}
@@ -222,6 +265,7 @@ def preview_users(*, actor, ids, payload):
         "unchanged": sum(not row["changed"] for row in rows),
         "operation": dict(UserManagementForm.base_fields["operation"].choices)[payload["operation"]],
         "role_operation": role_operation,
+        "training": training,
     }
 
 
@@ -242,14 +286,41 @@ def save_users(*, actor, token, target_id=None):
         role_ids.update(Group.objects.filter(user__pk__in=ids).values_list("pk", flat=True))
         list(Group.objects.select_for_update().filter(pk__in=role_ids).order_by("pk"))
         list(GroupProfile.objects.select_for_update().filter(group_id__in=role_ids).order_by("group_id"))
-    list(User.objects.select_for_update().filter(pk__in=set(ids) | {actor.pk}).order_by("pk"))
+    list(User.objects.select_for_update(no_key=True).filter(pk__in=set(ids) | {actor.pk}).order_by("pk"))
     list(UserProfile.objects.select_for_update().filter(user_id__in=ids).order_by("user_id"))
     require_manager(actor)
     payload = _validate_payload(payload)
     users = _users(ids)
-    if preview["digest"] != _digest(_state(users, payload)):
-        raise ValidationError("用户状态、日期或角色授权在预览后发生变化，请重新预览。")
     rows = _changes(users, payload)
+    dates, impacts, new_date = _departure_changes(users, rows, payload, lock=True)
+    state = _state(users, payload)
+    if dates:
+        state["training"] = _departure_state(impacts)
+    if preview["digest"] != _digest(state):
+        raise ValidationError("用户状态、日期、角色授权或受影响的训练任务在预览后发生变化，请重新预览。")
+    if dates:
+        from django.utils import timezone
+        from training.models import TrainingCompetitorDeparture
+        from training.participation import apply_assignment_changes
+        from training.scheduling import audit
+
+        TrainingCompetitorDeparture.objects.bulk_create([
+            TrainingCompetitorDeparture(user_id=user_id, actor=actor, leave_date=new_date,
+                                        applies_from=min(day for day in (previous, new_date) if day is not None))
+            for user_id, previous in dates.items()
+        ])
+        now = timezone.now()
+        for plan, added, removed, log_dates in impacts:
+            apply_assignment_changes(plan, actor, removed, add=False, reason="确认离开精英班日期", now=now)
+            apply_assignment_changes(plan, actor, added, add=True, reason="更正离开精英班日期", now=now)
+            if log_dates:
+                audit(
+                    plan, actor, "按离班日期更正日志应交",
+                    before={"离开精英班日期": [[user_id, dates[user_id].isoformat() if dates[user_id] else None]
+                                             for user_id, _ in log_dates]},
+                    after={"离开精英班日期": new_date.isoformat() if new_date else None,
+                           "日志应交受影响日期": log_dates},
+                )
     for user, row in zip(users, rows, strict=True):
         if not row["changed"]:
             continue
@@ -265,6 +336,6 @@ def save_users(*, actor, token, target_id=None):
             user.groups.remove(*payload["roles"])
         else:
             profile, _ = UserProfile.objects.get_or_create(user=user)
-            profile.leave_date = date.fromisoformat(payload["leave_date"]) if payload["leave_date"] else None
+            profile.leave_date = new_date
             profile.save(update_fields=["leave_date"])
     return {"count": len(rows), "changed": sum(row["changed"] for row in rows)}

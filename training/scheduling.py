@@ -98,8 +98,11 @@ def visible_plans(user):
 
 
 def my_plans(queryset, user):
+    from .participation_ranges import current_dated_plan_ids
+
     return queryset.filter(
         _plan_has_relation(participants__user=user, participants__is_active=True)
+        | Q(pk__in=current_dated_plan_ids(queryset, user))
         | _plan_has_relation(
             staff_members__user=user, staff_members__role=TrainingPlanStaff.Role.COACH, staff_members__is_active=True,
         )
@@ -208,29 +211,16 @@ def check_roster_removal(plan, role, removed):
     )
     if role == "responsible_coaches":
         assigned = slots.filter(Q(coaches__pk__in=removed) | Q(coaches_all=True, coaches__isnull=True)).values_list("day__date", flat=True).first()
-    elif role == "duty_personnel":
+    else:
         assigned = plan.schedule_days.filter(
             Q(duty_coaches__pk__in=removed) | Q(duty_all=True, duty_coaches__isnull=True),
             date__gte=today,
         ).values_list("date", flat=True).first()
-    else:
-        tasks = plan.tasks.exclude(status="cancelled").filter(
-            Q(status="draft") | Q(schedule_slot__in=slots) |
-            Q(schedule_slot__isnull=True, planned_date__gte=today)
-        )
-        assigned = tasks.filter(
-            Q(selected_competitors__pk__in=removed) | Q(status="draft", assign_all=True)
-        ).values_list("planned_date", flat=True).first()
-        if assigned is None:
-            assigned = TaskExecution.objects.filter(
-                training_task__in=tasks, user_id__in=removed, revoked_at__isnull=True
-            ).exclude(status="cancelled").values_list("training_task__planned_date", flat=True).first()
     if assigned is not None:
         raise ValidationError(f"请先处理 {assigned} 的相关排班或任务分配，再移除人员。")
     keys = {
         "responsible_coaches": ("coaches", "coaches_all"),
         "duty_personnel": ("duty_coaches", "duty_all"),
-        "participants": ("competitors", "assign_all"),
     }
     people, everyone = keys[role]
     for change in plan.schedule_changes.filter(status="pending"):
@@ -238,8 +228,7 @@ def check_roster_removal(plan, role, removed):
             for snapshot in (item.get("before"), item.get("after"), item.get("values")):
                 for values in snapshot if isinstance(snapshot, list) else [snapshot]:
                     if isinstance(values, dict) and (
-                        values.get(everyone) or removed.intersection(values.get(people, ())) or
-                        role == "participants" and removed.intersection(values.get("selected_competitors", ()))
+                        values.get(everyone) or removed.intersection(values.get(people, ()))
                     ):
                         raise ValidationError(f"请先处理待审批调整 #{change.pk}，再移除人员。")
 
@@ -478,12 +467,13 @@ def validate_slot(plan, values, *, publishing=False, previous_people=()):
             raise ValidationError("全体负责需要周期内至少有一名教练。")
 
 
-def _sync_task(task, slot, *, approved=False):
+def _sync_task(task, slot, *, approved=False, actor=None):
     from .models import TrainingAssignmentCoach
 
     for execution in task.executions.all():
         for coach_id in set(slot.coaches.values_list("pk", flat=True)) | set(task.coach_links.values_list("user_id", flat=True)):
             TrainingAssignmentCoach.objects.get_or_create(execution=execution, user_id=coach_id)
+    previous_date = task.planned_date
     task._definition_approved = approved
     task.planned_date = slot.day.date
     task.save(update_fields=["planned_date", "updated_at"])
@@ -500,6 +490,22 @@ def _sync_task(task, slot, *, approved=False):
         TrainingTaskCoach.objects.create(
             training_task=task, user_id=pk
         )
+    now = timezone.now()
+    if actor and previous_date and previous_date != slot.day.date and slot.starts_at and (
+        min(slot.starts_at, slot.starts_at + (previous_date - slot.day.date)) > now
+    ):
+        from .participation import (
+            apply_assignment_changes, assignment_changes, competitors_for_date, lock_member_executions,
+        )
+
+        plan = slot.day.training_plan
+        before = competitors_for_date(plan, previous_date)
+        after = competitors_for_date(plan, slot.day.date)
+        lock_member_executions(plan, before ^ after, now)
+        for add, ids in ((True, after - before), (False, before - after)):
+            if ids:
+                changes = assignment_changes(plan, ids, lambda *_: True, add=add, now=now, task_id=task.pk)
+                apply_assignment_changes(plan, actor, changes, add=add, reason="调整训练日期", now=now)
 
 
 def _apply_changes(plan, payload, actor=None, *, approved=False, draft_import=False):
@@ -623,7 +629,7 @@ def _apply_changes(plan, payload, actor=None, *, approved=False, draft_import=Fa
     changed_days = {change["id"] for change in payload if change["type"] == "day" and change["before"]["date"] != change["after"]["date"]}
     for slot in TrainingScheduleSlot.objects.filter(day_id__in=changed_days).select_related("day__training_plan"):
         for task in slot.tasks.select_for_update().exclude(status="cancelled"):
-            _sync_task(task, slot, approved=approved)
+            _sync_task(task, slot, approved=approved, actor=actor)
     for change in payload:
         if change["type"] == "slot":
             slot = TrainingScheduleSlot.objects.select_related("day__training_plan").get(pk=change["id"])
@@ -637,8 +643,6 @@ def _apply_changes(plan, payload, actor=None, *, approved=False, draft_import=Fa
                 overview = text if len(title) > 180 else "\n".join(outline)
                 save_slot_task(slot, actor, {
                     "title": title[:180], "overview": overview, "subtask_titles": outline_items(overview),
-                    "assign_all": False,
-                    "competitors": list(plan.participants.filter(is_active=True).values_list("user_id", flat=True)),
                 }, _importing=True, _approved=approved)
 
 
@@ -883,26 +887,12 @@ def save_slot_task(slot, user, values, *, task=None, _importing=False, publish=F
     before = task_snapshot(task) if task.pk else {}
     if titles is not None:
         update_subtasks(task, titles)
-    for field in ("title", "overview", "requirements", "coach_link", "estimated_minutes", "priority", "order", "assign_all"):
+    for field in ("title", "overview", "requirements", "coach_link", "estimated_minutes", "priority", "order"):
         if field in values:
             setattr(task, field, values[field])
     task.full_clean(exclude=["selected_competitors"])
     task.save()
     _sync_task(task, slot, approved=_approved)
-    selected = set(values.get("competitors", before.get("selected_competitors", [])))
-    valid = set(
-        plan.participants.filter(is_active=True, user_id__in=selected).values_list("user_id", flat=True)
-    ) | set(task.executions.filter(user_id__in=selected).values_list("user_id", flat=True))
-    if selected != valid:
-        raise ValidationError("只能选择本计划参与中的选手。")
-    if not _importing and not task.assign_all:
-        from accounts.services.users import require_distinguishable_users
-        from django.contrib.auth import get_user_model
-
-        newly_selected = selected - set(before.get("selected_competitors", []))
-        scope = get_user_model().objects.filter(pk__in=plan.participants.filter(is_active=True).values("user_id"))
-        require_distinguishable_users(scope, newly_selected)
-    task.selected_competitors.set(selected)
     _set_skills(task, values.get("skills", before.get("skills", [])))
     for peer in shared_peers:
         previous = task_snapshot(peer)
@@ -917,11 +907,6 @@ def save_slot_task(slot, user, values, *, task=None, _importing=False, publish=F
     if publish and task.status == "draft":
         publish_slot_task(task, user, _approved=_approved)
         task.refresh_from_db()
-    elif not creating and task.status == "published" and (
-        values.get("replace_attachments") or before.get("assign_all") != task.assign_all
-        or before.get("selected_competitors") != sorted(selected)
-    ):
-        assign_competitors(task, user, selected=None if task.assign_all else selected, reason=values.get("reason", ""), _approved=_approved)
     audit(plan, user, "保存任务", task=task, before=before, after=task_snapshot(task), reason=values.get("reason", ""))
     attachments = [TrainingTaskAttachment(training_task=task, file=file, uploaded_by=user, original_filename=Path(file.name).name) for file in values.get("attachments", [])]
     if attachments and not user.has_perm("training.add_trainingtaskattachment"):
@@ -1002,6 +987,10 @@ def assign_competitors(task, user, *, selected=None, _publishing=False, reason="
     if task.status != "published" and not (_publishing and task.status == "draft"):
         raise ValidationError("只有已发布任务可以调整选手分配。")
     members = set(plan.participants.filter(is_active=True).values_list("user_id", flat=True))
+    if _publishing:
+        from .participation import competitors_for_date
+
+        members |= competitors_for_date(plan, task.schedule_slot.day.date)
     if _publishing and not task.assign_all:
         members |= set(plan.participants.filter(user_id__in=task.selected_competitors.values("pk")).values_list("user_id", flat=True))
     desired = members if selected is None else set(selected)
@@ -1023,7 +1012,8 @@ def assign_competitors(task, user, *, selected=None, _publishing=False, reason="
         if not created and (execution.status == "cancelled" or execution.revoked_at) and not execution.started_at:
             execution.status = "assigned"
             execution.revoked_at, execution.revoked_by, execution.revoke_reason = None, None, ""
-            execution.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "updated_at"])
+            execution.revoked_by_roster = False
+            execution.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "revoked_by_roster", "updated_at"])
         for coach_id in task.schedule_slot.coaches.values_list("pk", flat=True):
             TrainingAssignmentCoach.objects.get_or_create(execution=execution, user_id=coach_id)
     task.selected_competitors.set(task.executions.filter(revoked_at__isnull=True).exclude(status="cancelled").values_list("user_id", flat=True))
@@ -1045,6 +1035,8 @@ def assignment_snapshot(task):
 
 @transaction.atomic
 def publish_slot_task(task, user, *, _approved=False):
+    from .participation import competitors_for_date
+
     plan = TrainingPlan.objects.select_for_update().get(pk=task.training_plan_id)
     task = TrainingTask.objects.select_for_update(of=("self",)).select_related("schedule_slot__day__training_plan").get(pk=task.pk)
     if not task.schedule_slot_id or not can_fill(user, task.schedule_slot):
@@ -1058,20 +1050,24 @@ def publish_slot_task(task, user, *, _approved=False):
         return task
     if task.status != "draft":
         raise ValidationError("只能发布草稿任务。")
-    require_rosters(plan)
     validate_slot(plan, slot_snapshot(task.schedule_slot), publishing=True)
-    # 撤回后再次发布保留首次分配，不能因全体成员变化扩大名单。
-    previously_published = task.executions.exists()
+    selected = competitors_for_date(plan, task.schedule_slot.day.date)
+    if task.executions.exists():
+        # 撤回后的任务继续使用已确认名单和成员管理已生效的调整。
+        selected &= set(task.selected_competitors.values_list("pk", flat=True))
+    else:
+        task.assign_all = True
+    if not selected:
+        raise ValidationError("该训练日期没有可分配的参与选手。")
     assign_competitors(
         task,
         user,
-        selected=task.selected_competitors.values_list("pk", flat=True) if previously_published or not task.assign_all else None,
+        selected=selected,
         _publishing=True,
         _approved=_approved,
     )
-    task.selected_competitors.set(task.executions.exclude(status="cancelled").values_list("user_id", flat=True))
     task.status = "published"
-    task.save(update_fields=["status", "updated_at"])
+    task.save(update_fields=["status", "assign_all", "updated_at"])
     audit(plan, user, "发布任务", task=task)
     return task
 

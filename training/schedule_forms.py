@@ -13,18 +13,10 @@ from .models import TrainingTask, TrainingScheduleSlot, validate_coach_task_link
 from accounts.services.users import annotate_identity_labels, get_user_full_info
 
 
-class TrainingRecipientSelect(RecipientSelect):
+class SkillSelect(RecipientSelect):
     def get_context(self, name, value, attrs):
         context = super().get_context(name, value, attrs)
-        context["widget"]["search_url"] = self.search_url
-        context["widget"]["candidate_help"] = "仅可搜索本训练周期的选手。"
-        return context
-
-
-class SkillSelect(TrainingRecipientSelect):
-    def get_context(self, name, value, attrs):
-        context = super().get_context(name, value, attrs)
-        context["widget"].update(candidate_help="仅显示本项目及当前技术领域内的技能。", candidate_label="技能",
+        context["widget"].update(search_url=self.search_url, candidate_help="仅显示本项目及当前技术领域内的技能。", candidate_label="技能",
                                  candidate_placeholder="输入技能名称，不区分大小写")
         return context
 
@@ -118,20 +110,17 @@ class SlotScheduleForm(StyledFormMixin, forms.Form):
 class SlotTaskForm(StyledFormMixin, forms.ModelForm):
     attachments = MultipleFileField(label="教练任务附件", required=False, upload_spec=TRAINING_ATTACHMENT_UPLOAD_SPEC)
     reason = forms.CharField(label="调整原因和实际执行情况", required=False)
-    assignment_configured = forms.BooleanField(required=False, initial=True, widget=forms.HiddenInput)
+    full_task_form = forms.BooleanField(required=False, initial=True, widget=forms.HiddenInput)
     subtask_titles = forms.Field(label="子任务", widget=SubtaskInputs, required=False)
     skills = forms.ModelMultipleChoiceField(label="关联技能", queryset=Skill.objects.none(), required=False, widget=SkillSelect)
-    competitors = forms.ModelMultipleChoiceField(
-        label="指定选手", queryset=get_user_model().objects.none(), required=False, widget=TrainingRecipientSelect
-    )
     field_order = [
         "title", "subtask_titles", "requirements", "overview", "attachments", "coach_link", "skills",
-        "order", "assign_all", "competitors", "reason",
+        "order", "reason",
     ]
 
     class Meta:
         model = TrainingTask
-        fields = ["title", "requirements", "overview", "coach_link", "order", "assign_all"]
+        fields = ["title", "requirements", "overview", "coach_link", "order"]
         help_texts = {"coach_link": "可填站内路径或完整的 HTTP(S) 地址。填写本站教学笔记链接后，可用该笔记生成教练训练日志。"}
         widgets = {
             "requirements": forms.Textarea(attrs={"rows": 3}),
@@ -163,23 +152,12 @@ class SlotTaskForm(StyledFormMixin, forms.ModelForm):
         if not approval_required and (not self.instance.pk or self.instance.status == "draft"):
             self.fields.pop("reason")
         self.fields["order"].required = False
-        plan = slot.day.training_plan
         self.fields["skills"].queryset = slot_skills(slot)
         self.fields["skills"].widget.search_url = reverse("training:task_skill_search", args=[slot.pk])
-        self.fields["competitors"].queryset = get_user_model().objects.filter(
-            training_plan_participations__training_plan=plan,
-            training_plan_participations__is_active=True,
-        )
-        if self.instance.pk:
-            from django.db.models import Q
-            self.fields["competitors"].queryset = get_user_model().objects.filter(Q(pk__in=self.fields["competitors"].queryset.values("pk")) | Q(pk__in=self.instance.executions.values("user_id"))).distinct()
-        widget = self.fields["competitors"].widget
-        widget.search_url = reverse("training:task_competitor_search", args=[slot.pk])
         if self.instance.pk:
             if not self.shared_task:
                 self.initial["skills"] = list(self.instance.skill_links.values_list("skill_id", flat=True))
                 self.initial["subtask_titles"] = [item["title"] for item in self.instance.subtasks]
-            self.initial["competitors"] = list(self.instance.selected_competitors.values_list("pk", flat=True))
             self.fields["subtask_titles"].disabled = bool(self.shared_task) or self.instance.executions.filter(
                 progress_records__checklist__isnull=False,
             ).exists()
@@ -193,13 +171,6 @@ class SlotTaskForm(StyledFormMixin, forms.ModelForm):
                 pk__in=[value for value in skill_ids if str(value).isdigit()],
             )
         ]
-        ids = self.data.getlist(self.add_prefix("competitors")) if self.is_bound else self.initial.get("competitors", [])
-        widget.selected = [
-            {"id": user.pk, "label": get_user_full_info(user)}
-            for user in annotate_identity_labels(self.fields["competitors"].queryset).filter(
-                pk__in=[value for value in ids if str(value).isdigit()]
-            )
-        ]
 
     def _post_clean(self):
         # 日期/计划由事务服务固定，避免 ModelForm 把尚未挂接的新任务作为完整实体校验。
@@ -209,20 +180,6 @@ class SlotTaskForm(StyledFormMixin, forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        if not cleaned.get("assignment_configured"):
-            cleaned["assign_all"] = self.instance.assign_all
-        if cleaned.get("competitors") is not None and not cleaned.get("assign_all"):
-            from accounts.services.users import require_distinguishable_users
-            from django.contrib.auth import get_user_model
-
-            previous = set(self.instance.selected_competitors.values_list("pk", flat=True)) if self.instance.pk else set()
-            selected = set(cleaned["competitors"].values_list("pk", flat=True)) - previous
-            plan = self.slot.day.training_plan
-            scope = get_user_model().objects.filter(pk__in=plan.participants.filter(is_active=True).values("user_id"))
-            try:
-                require_distinguishable_users(scope, selected)
-            except forms.ValidationError as exc:
-                self.add_error("competitors", exc)
         cleaned["order"] = cleaned.get("order") or 0
         return cleaned
 

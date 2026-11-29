@@ -50,6 +50,15 @@ class CustomUserCreationForm(StyledFormMixin, UserCreationForm):
     """
     自定义用户注册表单，添加姓、名和邀请码字段。
     """
+    username = forms.RegexField(
+        regex=r"\A[A-Za-z0-9_]+\Z",
+        min_length=3,
+        max_length=32,
+        label="用户名",
+        help_text="必填。用户名须为 3～32 个字符，只能使用英文字母、数字和下划线（_）。",
+        error_messages={"invalid": "用户名只能使用英文字母、数字和下划线（_）。"},
+        widget=forms.TextInput(attrs={"autocomplete": "username", "autocapitalize": "none"}),
+    )
     last_name = forms.CharField(
         max_length=150, 
         required=True, 
@@ -159,6 +168,8 @@ class ProfileForm(StyledFormMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             self.initial.setdefault("email", self.instance.user.email)
+        self.fields["leave_date"].disabled = True
+        self.fields["leave_date"].help_text = "由管理员在「管理激活状态与离开日期」中预览并确认。"
         # 锁定后，前台一律禁用填写（不区分管理员）。
         if self.instance and self.instance.pk and self.instance.locked:
             for field in self.fields.values():

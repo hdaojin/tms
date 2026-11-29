@@ -7,6 +7,7 @@ from django.db.models import BooleanField, Case, CharField, F, Value, When
 from django.http import HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django_tables2 import SingleTableView
 
 from accounts.services.user_management import filter_users, normalize_ids
@@ -17,6 +18,7 @@ from core.utils.mixins import TitleMixin
 
 from .member_tables import PlanCandidateTable, PlanMemberTable
 from .models import TrainingPlanParticipant
+from .participation_ranges import date_adjustments
 from .plan_members import (
     ParticipantGroupsForm, PlanMemberActionForm, PlanRosterForm, candidates, change_coaches, change_duty, confirm_members,
     ordered_duty, preview_members, require_manager, save_roster,
@@ -126,7 +128,7 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
                            empty_label="全部用户角色"),
         ]
         if not self.adding:
-            specs.append(ListFilterSpec("participation", "参与状态", "select", choices=[("0", "已退出"), ("all", "全部")],
+            specs.append(ListFilterSpec("participation", "参与状态", "select", choices=[("0", "已停止参与"), ("all", "全部")],
                                         empty_label="参与中"))
         return specs
 
@@ -138,10 +140,22 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
         if self.adding:
             queryset = candidates(self.plan)
         else:
+            today = timezone.localdate()
+            decisions, _ = date_adjustments(self.plan, [today])
+            today_decisions = decisions.get(today, {})
+            included = [pk for pk, participates in today_decisions.items() if participates]
+            excluded = [pk for pk, participates in today_decisions.items() if pk is not None and not participates]
             queryset = self.model.objects.filter(training_plan_participations__training_plan=self.plan).annotate(
                 participant_id=F("training_plan_participations__pk"),
                 participant_plan_id=F("training_plan_participations__training_plan_id"),
-                participating=F("training_plan_participations__is_active"),
+                plan_member_active=F("training_plan_participations__is_active"),
+                participating=Case(
+                    When(profile__leave_date__lte=today, then=Value(False)),
+                    When(pk__in=excluded, then=Value(False)),
+                    When(pk__in=included, then=Value(True)),
+                    default=Value(False) if None in today_decisions else F("training_plan_participations__is_active"),
+                    output_field=BooleanField(),
+                ),
             )
             if self.request.GET.get("participation") != "all":
                 queryset = queryset.filter(participating=self.request.GET.get("participation") != "0")
@@ -244,26 +258,25 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
             ids = normalize_ids(selected) if selected else []
             if not set(ids) <= {row.record.pk for row in table.page.object_list}:
                 raise ValidationError("所选用户不属于当前筛选页，请重新选择。")
-            if request.POST.get("group_selection") == "1":
+            group_selection = request.POST.get("group_selection") == "1"
+            audience = ""
+            if group_selection:
                 groups_form = ParticipantGroupsForm(request.POST)
                 if not groups_form.is_valid():
                     raise ValidationError("请选择有效的用户角色。")
                 groups = list(groups_form.cleaned_data["groups"])
-                audience = ""
                 if not groups_form.cleaned_data["elite_class"] and len(groups) == 1 and self.plan.implementation_audience == "精英班":
                     audience = groups[0].name
-                preview = preview_members(
-                    actor=request.user, plan=self.plan, ids=set(ids) | groups_form.selected_ids(self.plan),
-                    operation="add", audience=audience,
-                )
+                ids = set(ids) | groups_form.selected_ids(self.plan)
+            preview = preview_members(actor=request.user, plan=self.plan, ids=ids, operation="add", audience=audience)
+            if group_selection or len(ids) > 1:
                 return render(request, "training/plan_participant_preview.html", {
                     "preview": preview, "plan": self.plan, "return_url": self.return_url(request.GET.urlencode()),
                 })
-            preview = preview_members(actor=request.user, plan=self.plan, ids=ids, operation="add")
             confirm_members(actor=request.user, plan=self.plan, token=preview["token"])
             if request.htmx:
-                return self.participant_section(success="已添加计划成员，历史任务分配保持不变。", reset=True)
-            messages.success(request, "已添加计划成员，历史任务分配保持不变。")
+                return self.participant_section(success="已添加计划成员并更新后续任务分配。", reset=True)
+            messages.success(request, "已添加计划成员并更新后续任务分配。")
             return redirect(reverse("training:plan_members", args=[self.plan.pk]) + "#participants")
         except ValidationError as exc:
             if request.htmx and request.POST.get("stage") == "select":
@@ -279,8 +292,8 @@ class PlanMemberRemoveView(PlanMembersView):
             preview = preview_members(actor=request.user, plan=self.plan, ids=[member.user_id], operation="remove")
             confirm_members(actor=request.user, plan=self.plan, token=preview["token"])
             if request.htmx:
-                return self.participant_section(success="成员已退出，历史记录和执行保持不变。")
-            messages.success(request, "成员已退出，历史记录和执行保持不变。")
+                return self.participant_section(success="成员已退出，已更新后续任务分配。")
+            messages.success(request, "成员已退出，已更新后续任务分配。")
         except ValidationError as exc:
             if request.htmx:
                 return self.participant_section(error="；".join(exc.messages))

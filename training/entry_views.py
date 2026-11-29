@@ -4,7 +4,7 @@ from django import forms
 from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.shortcuts import redirect
+from django.shortcuts import get_object_or_404, redirect
 from django.http import Http404
 from django.http import QueryDict
 from django.urls import reverse
@@ -250,26 +250,36 @@ class WithdrawForm(StyledFormMixin, forms.Form):
 
 
 @require_http_methods(["GET", "POST"])
-def publish_all_tasks(request, pk):
+def publish_all_tasks(request, pk, task_id=None):
     from . import plan_publish
 
     plan = get_plan(request.user, pk)
+    if task_id is not None:
+        task = get_object_or_404(plan.tasks.select_related("schedule_slot__day__training_plan"), pk=task_id)
+        if not task.schedule_slot_id or not scheduling.can_fill(request.user, task.schedule_slot):
+            raise PermissionDenied
     error, result, token = "", None, ""
     try:
         if request.method == "POST":
             data = signing.loads(request.POST.get("token", ""), salt="training.publish_all", max_age=600)
-            if data["user"] != request.user.pk or data["plan"] != plan.pk:
+            if data["user"] != request.user.pk or data["plan"] != plan.pk or data.get("task") != task_id:
                 raise PermissionDenied
-            plan_publish.publish(plan, request.user, data["digest"])
+            plan_publish.publish(plan, request.user, data["digest"], task_id=task_id)
+            if task_id is not None:
+                messages.success(request, "任务已发布。")
+                return redirect("training:task_detail", pk=task_id)
             messages.success(request, "全部任务草稿已发布。")
             return redirect("training:plan_detail", pk=plan.pk)
-        result = plan_publish.preview(plan, request.user)
+        result = plan_publish.preview(plan, request.user, task_id=task_id)
         if result["can_confirm"]:
-            token = signing.dumps({"user": request.user.pk, "plan": plan.pk, "digest": result["digest"]},
+            token = signing.dumps({"user": request.user.pk, "plan": plan.pk, "task": task_id, "digest": result["digest"]},
                                   salt="training.publish_all", compress=True)
     except (ValidationError, signing.BadSignature) as exc:
         error = "；".join(exc.messages) if isinstance(exc, ValidationError) else "预览已过期或被修改，请重新预览。"
-    return render(request, "training/plan_publish.html", {"plan": plan, "result": result, "token": token, "error": error})
+    return render(request, "training/plan_publish.html", {
+        "plan": plan, "result": result, "token": token, "error": error, "task_id": task_id,
+        "page_title": "预览发布任务" if task_id is not None else "统一发布全部任务",
+    })
 
 
 @require_http_methods(["GET", "POST"])

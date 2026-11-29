@@ -607,6 +607,11 @@ class TrainingTaskDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
         ) if task.schedule_slot_id and (training_return(self.request) or not can_fill(user, task.schedule_slot)) else []
         if all_day_tasks and not any(peer.pk == task.pk for peer in all_day_tasks):
             all_day_tasks = []
+        status_slot = task.schedule_slot
+        if all_day_tasks:
+            status_slot = None
+            if all(peer.schedule_slot.ends_at for peer in all_day_tasks):
+                status_slot = max((peer.schedule_slot for peer in all_day_tasks), key=lambda slot: slot.ends_at)
         content_task = matching_day_tasks(task.schedule_slot, task.title).first() if task.schedule_slot_id and task.status != "cancelled" else task
         if content_task.status != "published" and content_task.pk != task.pk:
             content_task = task
@@ -633,9 +638,11 @@ class TrainingTaskDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
         )]
         history, _ = decorate_history(history)
         from .process_views import markdown
+        attachments = content_task.attachments.all() if user.has_perm("training.view_trainingtaskattachment") else ()
         return super().get_context_data(
             can_edit=can_edit, can_skills=can_skills, visible_executions=executions, task_history=history,
-            description_html=markdown(task.overview), content_task=content_task, all_day_tasks=all_day_tasks,
+            description_html=markdown(task.overview), all_day_tasks=all_day_tasks,
+            coach_attachments=attachments, status_slot=status_slot,
             **kwargs,
         )
 

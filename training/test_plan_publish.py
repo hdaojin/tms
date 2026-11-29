@@ -13,9 +13,9 @@ class PlanPublishTests(ProcessFixture, TestCase):
     def draft(self, title, *, slot=None, **values):
         return scheduling.save_slot_task(slot or self.slot, self.coach, {"title": title, **values})
 
-    def test_preview_and_publish_preserve_task_allocation_and_skip_other_states(self):
+    def test_preview_and_publish_use_training_date_and_skip_other_states(self):
         first = self.draft("全体训练")
-        second = self.draft("指定选手", slot=self.other_slot(), assign_all=False, competitors=[self.student.pk])
+        second = self.draft("另一时段", slot=self.other_slot())
         published = self.task(slot=self.other_slot("early"), title="已经发布")
         removed = self.draft("已经取消", slot=self.other_slot("evening"))
         scheduling.cancel_task(removed, self.coach, "不再需要")
@@ -31,7 +31,7 @@ class PlanPublishTests(ProcessFixture, TestCase):
         second.refresh_from_db()
         self.assertEqual(first.status, "published")
         self.assertEqual(second.status, "published")
-        self.assertEqual(set(second.executions.values_list("user_id", flat=True)), {self.student.pk})
+        self.assertEqual(set(second.executions.values_list("user_id", flat=True)), {self.student.pk, self.student2.pk})
         self.assertEqual(published.status, "published")
         self.assertTrue(first.change_records.filter(action="发布任务").exists())
 
@@ -131,13 +131,18 @@ class PlanPublishTests(ProcessFixture, TestCase):
             plan_publish.publish(self.plan, self.admin, result["digest"])
         self.assertFalse(self.plan.tasks.filter(status="published").exists())
 
-    def test_expired_draft_keeps_fixed_competitor_snapshot(self):
-        task = self.draft("固定名单", assign_all=False, competitors=[self.student.pk])
-        self.plan.participants.filter(user=self.student).update(is_active=False)
-        with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
+    def test_late_publication_uses_training_day_roster(self):
+        from datetime import timedelta
+        from .plan_members import confirm_members, preview_members
+
+        task = self.draft("补发布历史任务")
+        later = self.slot.ends_at + timedelta(days=1)
+        with patch("django.utils.timezone.now", return_value=later):
+            change = preview_members(actor=self.admin, plan=self.plan, ids=[self.student.pk], operation="remove")
+            confirm_members(actor=self.admin, plan=self.plan, token=change["token"])
             result = plan_publish.preview(self.plan, self.admin)
-            self.assertEqual([person[0] for person in result["rows"][0]["people"]], [self.student.pk])
+            self.assertEqual({person[0] for person in result["rows"][0]["people"]}, {self.student.pk, self.student2.pk})
             plan_publish.publish(self.plan, self.admin, result["digest"])
         task.refresh_from_db()
         self.assertEqual(task.status, "published")
-        self.assertEqual(list(task.executions.values_list("user_id", flat=True)), [self.student.pk])
+        self.assertEqual(set(task.executions.values_list("user_id", flat=True)), {self.student.pk, self.student2.pk})

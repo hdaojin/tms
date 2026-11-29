@@ -13,10 +13,18 @@
         <table class="table">
           <thead><tr><th>姓名</th><th>原值</th><th>新值</th><th>结果</th>{% if preview.role_operation %}<th>新增有效权限</th><th>移除有效权限</th>{% endif %}</tr></thead>
           <tbody>{% for row in preview.rows %}
-            <tr><td>{{ row.name }}</td><td>{{ row.before }}</td><td>{{ row.after }}</td><td>{% if row.changed %}将修改{% else %}无需变更{% endif %}</td>{% if preview.role_operation %}<td>{{ row.granted|join:'、'|default:'无' }}</td><td>{{ row.revoked|join:'、'|default:'无' }}</td>{% endif %}</tr>
+            <tr><td>{{ row.name }}</td><td>{{ row.before }}</td><td>{{ row.after }}</td><td>{% if row.historical_confirmation %}更正历史应交{% elif row.changed %}将修改{% else %}无需变更{% endif %}</td>{% if preview.role_operation %}<td>{{ row.granted|join:'、'|default:'无' }}</td><td>{{ row.revoked|join:'、'|default:'无' }}</td>{% endif %}</tr>
           {% endfor %}</tbody>
         </table>
       </div>
+      {% for impact in preview.training %}
+        <h3 class="font-semibold">{{ impact.plan }}</h3>
+        <ul>
+          {% for task, name in impact.added %}<li>恢复分配 · {{ name }} · {{ task.planned_date|date:'Y-m-d' }} {{ task.schedule_slot.get_period_display }} {{ task.title }}</li>{% endfor %}
+          {% for task, name in impact.removed %}<li>撤销分配 · {{ name }} · {{ task.planned_date|date:'Y-m-d' }} {{ task.schedule_slot.get_period_display }} {{ task.title }}</li>{% endfor %}
+          {% for name, dates in impact.log_dates %}<li>日志应交名单变化 · {{ name }} · {{ dates|join:'、' }}</li>{% endfor %}
+        </ul>
+      {% endfor %}
       {% if preview.role_operation %}<p>个人直接授权和其他角色保持不变；技术领域访问仍受各角色的领域范围约束。</p>{% endif %}
       <form method="post">
         {% csrf_token %}

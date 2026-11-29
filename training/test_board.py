@@ -1,7 +1,8 @@
-from datetime import datetime, timezone as utc
+from datetime import date, datetime, timezone as utc
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -9,13 +10,86 @@ from django.utils import timezone
 from core.navigation import get_section_items
 
 from .models import (
-    PersonalTrainingTask, TaskExecution, TrainingBoardPlan, TrainingTask, TrainingTaskAttachment, TrainingTaskCoach,
-    TrainingTaskDomain,
+    PersonalTrainingTask, TaskExecution, TrainingBoardPlan, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingPlanParticipant,
+    TrainingTask, TrainingTaskAttachment, TrainingTaskCoach, TrainingTaskDomain,
 )
 from .test_process_refactor import ProcessFixture
 
 
 class TrainingBoardTests(ProcessFixture, TestCase):
+    def test_task_detail_groups_content_and_separates_publication_expiry_and_execution(self):
+        task = self.task(
+            title="部署网络服务", subtask_titles=["安装服务", "验证配置"],
+            requirements="独立排查故障", overview="部署并验证服务", coach_link="/training-material/",
+        )
+        attachment = TrainingTaskAttachment.objects.create(
+            training_task=task, file="test/training-lab.pdf", original_filename="实验手册.pdf",
+            uploaded_by=self.coach,
+        )
+        download_url = reverse("training:attachment_download", args=["task", attachment.pk])
+        task.executions.filter(user=self.student).update(status=TaskExecution.Status.COMPLETED)
+        self.client.force_login(self.coach)
+        url = reverse("training:task_detail", args=[task.pk])
+        published = '<span class="badge badge-soft badge-sm badge-info">已发布</span>'
+        expired = '<span class="badge badge-soft badge-sm badge-warning">已过期</span>'
+        completed = '<span class="badge badge-soft badge-sm badge-success">已完成</span>'
+
+        response = self.client.get(url)
+        self.assertContains(response, published, html=True)
+        self.assertNotContains(response, expired, html=True)
+        self.assertContains(response, completed, html=True)
+        self.assertContains(response, f'href="{download_url}"')
+        self.assertContains(response, 'href="/training-material/"')
+        content = response.content.decode()
+        labels = ("子任务", "训练目标", "训练内容概述", "教练任务附件", "教练任务链接")
+        positions = [content.index(f">{label}</dt>") for label in labels]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(content.index("安装服务"), content.index("验证配置"))
+
+        with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
+            response = self.client.get(url)
+            self.assertContains(response, published, html=True)
+            self.assertContains(response, expired, html=True)
+            self.assertContains(response, completed, html=True)
+            plan = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
+            task_published = '<span class="badge badge-soft badge-sm badge-info">任务已发布</span>'
+            self.assertContains(plan, task_published, count=1, html=True)
+            self.assertContains(plan, expired, count=1, html=True)
+            self.assertNotContains(plan, published, html=True)
+            self.assertInHTML(
+                '<div class="flex flex-wrap items-center gap-1">'
+                '<span class="badge badge-soft badge-sm badge-success">已排班</span>'
+                '<span class="badge badge-soft badge-sm badge-info">排班已发布</span>'
+                f"{task_published}{expired}</div>",
+                plan.content.decode(),
+            )
+            self.assertContains(plan, '<span class="badge badge-soft badge-sm text-base-content/70">暂无任务</span>', html=True)
+            details = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]), {"tab": "details"})
+            self.assertContains(details, published, count=1, html=True)
+            self.assertContains(details, expired, count=1, html=True)
+
+        self.student.user_permissions.remove(Permission.objects.get(
+            content_type__app_label="training", codename="view_trainingtaskattachment",
+        ))
+        self.client.force_login(self.student)
+        response = self.client.get(url)
+        self.assertNotContains(response, download_url)
+        self.assertNotContains(response, "教练任务附件")
+        self.assertContains(response, 'href="/training-material/"')
+
+    def test_all_day_task_uses_the_last_slot_end_for_expiry(self):
+        task = self.task(title="全天训练")
+        afternoon = self.other_slot()
+        self.task(slot=afternoon, title=task.title)
+        self.client.force_login(self.student)
+        url = reverse("training:task_detail", args=[task.pk])
+        with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
+            response = self.client.get(url)
+            self.assertContains(response, "<span>全天</span>", html=True)
+            self.assertNotContains(response, "已过期")
+        with patch("django.utils.timezone.now", return_value=afternoon.ends_at):
+            self.assertContains(self.client.get(url), "已过期")
+
     def test_task_detail_loads_subtask_editor_for_edit_dialog(self):
         task = self.task()
         self.client.force_login(self.coach)
@@ -130,6 +204,78 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertContains(response, "上午负责")
         self.assertContains(response, "下午负责")
 
+    def test_single_day_previews_one_next_visible_task_below_an_empty_day(self):
+        next_day = self.plan.schedule_days.get(date=date(2026, 1, 2))
+        self.slot = next_day.slots.get(period="morning")
+        first = self.task(slot=self.other_slot("morning"), title="下次全天训练")
+        self.task(slot=self.other_slot(), title=first.title)
+        self.task(slot=self.other_slot("evening"), title="当日晚间训练")
+        earlier = self.task(
+            slot=self.other_slot("early"), title="其他选手的任务", assign_all=False, competitors=[self.student2.pk],
+        )
+        self.client.force_login(self.student)
+        response = self.client.get(reverse("training:my_training"))
+        self.assertContains(response, first.title, count=1)
+        self.assertContains(response, reverse("training:task_detail", args=[first.pk]))
+        self.assertNotContains(response, earlier.title)
+        self.assertNotContains(response, "当日晚间训练")
+        self.assertLess(response.content.index("当天没有分配给你的官方任务".encode()),
+                        response.content.index("下次训练任务".encode()))
+        self.assertIsNone(first.executions.get(user=self.student).viewed_at)
+
+    def test_week_scope_limits_official_and_personal_tasks_to_current_week(self):
+        url = reverse("training:my_training")
+        self.client.force_login(self.student)
+        cycle = self.cycle(code="C2", start_date=date(2025, 12, 28))
+        TrainingCycleMember.objects.create(training_cycle=cycle, user=self.student, role=TrainingCycleMember.Role.COMPETITOR)
+        plan = TrainingPlan.objects.create(
+            training_cycle=cycle, title="跨年训练计划", start_date=date(2025, 12, 28),
+            end_date=date(2026, 1, 5), published_at=timezone.now(), created_by=self.admin,
+        )
+        TrainingPlanParticipant.objects.create(training_plan=plan, user=self.student)
+        self.task(title="其他计划本周任务")
+        for day, label in ((date(2025, 12, 28), "上周日"), (date(2025, 12, 29), "本周一"),
+                           (date(2026, 1, 4), "本周日"), (date(2026, 1, 5), "下周一")):
+            task = TrainingTask.objects.create(
+                training_plan=plan, planned_date=day, title=f"{label}官方任务",
+                status=TrainingTask.Status.PUBLISHED, created_by=self.coach,
+            )
+            TaskExecution.objects.create(training_task=task, user=self.student)
+            PersonalTrainingTask.objects.create(training_plan=plan, user=self.student, date=day,
+                                                title=f"{label}自主任务")
+        response = self.client.get(url, {"scope": "week", "date": "2026-01-05", "plan": plan.pk})
+        self.assertContains(response, "2025-12-29 至 2026-01-04")
+        self.assertNotContains(response, "下次训练任务")
+        self.assertNotContains(response, "其他计划本周任务")
+        self.assertLess(response.content.index("本周任务</a>".encode()), response.content.index("全部任务</a>".encode()))
+        for category in ("官方任务", "自主任务"):
+            for label in ("本周一", "本周日"):
+                self.assertContains(response, label + category)
+            for label in ("上周日", "下周一"):
+                self.assertNotContains(response, label + category)
+        task_url = next(iter(response.context["date_groups"][0]["rows"]))["task"].training_url
+        detail = self.client.get(task_url)
+        self.assertIn("scope=week", detail.context["breadcrumbs"][-2].url)
+
+    def test_personal_only_day_hides_log_submission_and_keeps_submitted_log(self):
+        self.client.force_login(self.student)
+        day = self.slot.day.date
+        PersonalTrainingTask.objects.create(training_plan=self.plan, user=self.student, date=day, title="休息日自练")
+        url = reverse("training:my_training")
+        response = self.client.get(url)
+        self.assertContains(response, "休息日自练")
+        self.assertNotContains(response, "编写训练日志")
+        self.assertNotContains(response, "上传训练日志")
+
+        log = TrainingLog.objects.create(training_cycle=self.cycle_obj, author=self.student, training_date=day)
+        for scope in ("", "week", "all"):
+            with self.subTest(scope=scope):
+                response = self.client.get(url, {"scope": scope})
+                self.assertContains(response, "查看训练日志")
+                self.assertContains(response, reverse("training:log_detail", args=[log.pk]))
+                self.assertNotContains(response, "编写训练日志")
+                self.assertNotContains(response, "上传训练日志")
+
     def test_dual_membership_prefers_competitor_view(self):
         task = self.task()
         self.slot.coaches.add(self.student)
@@ -139,8 +285,6 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertContains(response, reverse("training:task_detail", args=[task.pk]))
 
     def test_my_training_hides_ended_plans_and_keeps_historical_access(self):
-        from .models import TrainingPlanParticipant
-
         task = self.task(title="历史训练任务")
         current = type(self.plan).objects.create(
             training_cycle=self.cycle_obj, title="当前训练计划",
@@ -324,7 +468,7 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         response = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
         self.assertContains(response, '<p class="text-sm">全体</p>', html=True)
         response = self.client.get(reverse("training:task_detail", args=[task.pk]))
-        self.assertContains(response, '<h3 class="card-title">教练</h3><span>全体</span>', html=True)
+        self.assertContains(response, '<dt class="font-semibold">教练</dt><dd class="mt-1">全体</dd>', html=True)
 
     def test_board_listing_uses_published_plan_detail_and_superuser_permission(self):
         detail = reverse("training:plan_detail", args=[self.plan.pk])

@@ -120,13 +120,12 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(create_url)
         self.assertEqual(list(response.context["form"].fields), [
             "title", "subtask_titles", "requirements", "overview", "attachments", "coach_link", "skills",
-            "order", "assign_all", "competitors", "assignment_configured",
+            "order", "full_task_form",
         ])
-        self.assertIs(response.context["form"]["assign_all"].value(), True)
-        self.assertContains(response, "data-individual-assignment hidden")
+        self.assertNotContains(response, "指定选手")
 
         response = self.client.post(create_url, {
-            "title": "新任务", "overview": "仅填写概述", "assign_all": "on", "assignment_configured": "True",
+            "title": "新任务", "overview": "仅填写概述", "full_task_form": "True",
         })
         self.assertEqual(response.status_code, 302)
         draft = self.slot.tasks.get(title="新任务")
@@ -135,19 +134,18 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         self.assertTrue(draft.assign_all)
 
         task = service.save_slot_task(self.slot, self.coach, {
-            "assign_all": False, "competitors": [self.student.pk], "subtask_titles": ["核对配置"],
+            "subtask_titles": ["核对配置"],
         }, task=draft, publish=True)
         edit_url = reverse("training:task_edit", args=[task.pk])
         response = self.client.get(edit_url)
-        self.assertIs(response.context["form"]["assign_all"].value(), False)
-        self.assertNotContains(response, "data-individual-assignment hidden")
+        self.assertNotIn("competitors", response.context["form"].fields)
 
         response = self.client.post(edit_url, {"title": task.title, "overview": "部署后验证网络连通性"})
         self.assertEqual(response.status_code, 302)
         task.refresh_from_db()
         self.assertEqual(task.overview, "部署后验证网络连通性")
         self.assertEqual([item["title"] for item in task.subtasks], ["核对配置"])
-        self.assertEqual(list(task.selected_competitors.all()), [self.student])
+        self.assertEqual(set(task.selected_competitors.all()), {self.student, self.student2})
         detail = self.client.get(reverse("training:task_detail", args=[task.pk]))
         self.assertContains(detail, "训练内容概述")
         self.assertContains(detail, task.overview)
@@ -572,7 +570,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(sheet["A1"].font.name, "仿宋")
         self.assertEqual(sheet["A1"].font.sz, 18)
 
-    def test_http_modal_title_only_and_foreign_candidate_denied(self):
+    def test_http_modal_title_only_and_unauthorized_edit_denied(self):
         self.ready()
         self.client.force_login(self.coach)
         url = reverse("training:slot_task_create", args=[self.slot.pk])
@@ -583,8 +581,6 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(response.headers["HX-Trigger"], "scheduleChanged")
         self.assertEqual(TrainingTask.objects.get(title="只填标题").assign_all, True)
         self.client.force_login(self.student)
-        search = reverse("training:task_competitor_search", args=[self.slot.pk])
-        self.assertEqual(self.client.get(search, {"q": "student"}).status_code, 403)
         self.assertEqual(self.client.post(url, {"title": "越权"}).status_code, 403)
 
     def test_htmx_saves_only_related_row_and_filter_changes_refresh_results(self):
@@ -935,7 +931,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             "version": response.context["version"], "action": "apply",
             "targets": [slot.pk for slot in slots],
             "common-title": "统一训练", "common-subtask_titles": ["步骤一", "步骤二"],
-            "common-assign_all": "on", "common-assignment_configured": "True",
+            "common-full_task_form": "True",
         }
         self.assertContains(self.client.post(url, data), "请确认覆盖")
         response = self.client.post(url, data | {"overwrite": "on"})
@@ -952,7 +948,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         response = self.client.post(url, {
             "version": response.context["version"], "slot": self.slot.pk,
             f"{prefix}-title": "仅修改上午", f"{prefix}-assign_all": "on",
-            f"{prefix}-assignment_configured": "True",
+            f"{prefix}-full_task_form": "True",
             f"{prefix}-subtask_titles": ["步骤一", "步骤二"],
         }, HTTP_HX_REQUEST="true")
         self.assertContains(response, "仅修改上午")
@@ -966,7 +962,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             data = {
                 "version": response.context["version"], "action": "apply", "targets": [self.slot.pk],
                 "overwrite": "on", "common-title": "补改上午", "common-reason": "补记实际执行情况",
-                "common-assign_all": "on", "common-assignment_configured": "True",
+                "common-full_task_form": "True",
             }
             self.assertRedirects(self.client.post(url, data), url)
             task.refresh_from_db()
@@ -1018,7 +1014,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             "action": "apply", "targets": [slots["morning"].pk], "version": response.context["version"],
         }).status_code, 403)
 
-    def test_day_task_apply_rolls_back_when_started_assignment_would_be_removed(self):
+    def test_day_task_apply_ignores_old_assignment_parameters(self):
         self.ready(general=True)
         afternoon = self.day.slots.get(period="afternoon")
         afternoon.kind = "general"
@@ -1041,10 +1037,12 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             "common-title": "不能覆盖", "common-competitors": [self.student.pk],
             "common-assignment_configured": "True",
         })
-        self.assertContains(response, "已经开始的执行不能移出")
+        self.assertEqual(response.status_code, 302)
         task.refresh_from_db()
-        self.assertEqual(task.title, "部署服务")
-        self.assertFalse(afternoon.tasks.exists())
+        execution.refresh_from_db()
+        self.assertEqual(task.title, "不能覆盖")
+        self.assertIsNone(execution.revoked_at)
+        self.assertTrue(afternoon.tasks.filter(title="不能覆盖").exists())
 
     def test_entries_allow_only_one_active_task_and_keep_editor_targets(self):
         self.ready()

@@ -83,8 +83,14 @@ class ProcessFixture(TrainingFixtureMixin):
         slot.coaches.add(self.coach)
         return slot
 
-    def task(self, *, slot=None, **values):
-        return scheduling.save_slot_task(slot or self.slot, self.coach, {"title": "任务", **values}, publish=True)
+    def task(self, *, slot=None, assign_all=True, competitors=None, **values):
+        task = scheduling.save_slot_task(slot or self.slot, self.coach, {"title": "任务", **values}, publish=assign_all)
+        if not assign_all:
+            # 构造升级前仅向部分选手发布的记录，用于验证历史可见性。
+            scheduling.assign_competitors(task, self.admin, selected=competitors, _publishing=True)
+            type(task).objects.filter(pk=task.pk).update(assign_all=False, status="published")
+            task.refresh_from_db()
+        return task
 
 
 class TrainingProcessTests(ProcessFixture, TestCase):

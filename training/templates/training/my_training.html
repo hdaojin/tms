@@ -4,7 +4,8 @@
   <section class="card card-border bg-base-100 shadow-sm">
     <div class="card-body gap-3">
       <div class="text-sm font-semibold text-primary">{% if coach_view %}教练视图{% else %}选手视图{% endif %}</div>
-      <h2 class="text-2xl font-bold">{% if all_dates %}全部任务{% else %}{{ day|date:"Y年n月j日 · l" }}{% endif %}</h2>
+      <h2 class="text-2xl font-bold">{% if scope == "all" %}全部任务{% elif scope == "week" %}本周任务{% else %}{{ day|date:"Y年n月j日 · l" }}{% endif %}</h2>
+      {% if scope == "week" %}<p>{{ week_start|date:"Y-m-d" }} 至 {{ week_end|date:"Y-m-d" }}</p>{% endif %}
       {% if selected_plan or has_history %}
         <div class="flex flex-wrap items-start gap-2">
           {% if plan_choices|length > 1 %}
@@ -32,7 +33,8 @@
         <a class="btn btn-sm" href="?date={{ previous_day|date:'Y-m-d' }}{% partial plan_filters %}">上一天</a>
         <a class="btn btn-sm" href="?date={{ today|date:'Y-m-d' }}{% partial plan_filters %}">今天</a>
         <a class="btn btn-sm" href="?date={{ next_day|date:'Y-m-d' }}{% partial plan_filters %}">下一天</a>
-        {% if not all_dates %}<a class="btn btn-sm" href="?scope=all&amp;date={{ day|date:'Y-m-d' }}{% partial plan_filters %}">全部任务</a>{% endif %}
+        <a class="btn btn-sm{% if scope == 'week' %} btn-active{% endif %}" href="?scope=week&amp;date={{ today|date:'Y-m-d' }}{% partial plan_filters %}"{% if scope == 'week' %} aria-current="page"{% endif %}>本周任务</a>
+        {% if scope != "all" %}<a class="btn btn-sm" href="?scope=all&amp;date={{ day|date:'Y-m-d' }}{% partial plan_filters %}">全部任务</a>{% endif %}
         <form method="get" class="flex flex-wrap items-center gap-2">
           {% if selected_plan %}<input type="hidden" name="plan" value="{{ selected_plan.pk }}">{% endif %}
           {% if show_history %}<input type="hidden" name="history" value="1">{% endif %}
@@ -49,7 +51,7 @@
     {% for date_group in date_groups %}
       <article class="rounded-box border border-base-300 p-4 space-y-3">
       <h3 class="font-semibold">{{ date_group.day|date:"Y年n月j日 · l" }}</h3>
-      <div class="flex flex-wrap gap-2">
+      {% if date_group.actions %}<div class="flex flex-wrap gap-2">
         {% for action in date_group.actions %}
           {% if action.cycle %}<span class="self-center text-sm">{{ action.cycle }}</span>{% endif %}
           {% if action.completion %}<a class="btn btn-outline btn-sm" href="{{ action.completion }}">填写训练完成情况</a>{% endif %}
@@ -63,7 +65,7 @@
           {% endif %}
           {% if action.submitted %}<a class="btn btn-primary btn-sm" href="{{ action.submitted }}">查看训练日志</a>{% endif %}
         {% endfor %}
-      </div>
+      </div>{% endif %}
       {% if date_group.rows %}
       <div class="overflow-x-auto">
         <table class="table">
@@ -105,9 +107,15 @@
       </article>
     {% empty %}
       <p class="rounded-box border border-base-300 p-4 text-base-content/70">
-        {% if coach_view %}{{ all_dates|yesno:"暂无你负责的已发布任务,当天没有你负责的已发布任务" }}{% else %}{{ all_dates|yesno:"暂无分配给你的官方任务,当天没有分配给你的官方任务" }}{% endif %}
+        {% if scope == "week" %}{% if coach_view %}本周没有你负责的已发布任务{% else %}本周没有分配给你的官方任务{% endif %}{% elif coach_view %}暂无你负责的已发布任务{% else %}暂无分配给你的官方任务{% endif %}。
       </p>
     {% endfor %}
+    {% if upcoming_task %}
+      <article class="rounded-box border border-base-300 p-4 space-y-3">
+        <h3 class="font-semibold">下次训练任务</h3>
+        <p>{{ upcoming_task.planned_date|date:"Y年n月j日 · l" }} · <a class="link link-primary wrap-anywhere" href="{{ upcoming_task.training_url }}">{{ upcoming_task.title }}</a></p>
+      </article>
+    {% endif %}
   </section>
 
   {% if not coach_view %}
@@ -125,7 +133,7 @@
           {% if perms.training.add_personaltrainingtask %}
             <div class="card-actions">
               {% for plan in personal_plans %}
-                <a class="btn btn-sm" href="{% url 'training:personal_create' plan.pk %}?date={{ day|date:'Y-m-d' }}{% if all_dates %}&amp;scope=all{% endif %}{% if plan_choices|length > 1 %}&amp;plan={{ plan.pk }}{% endif %}">添加自主任务</a>
+                <a class="btn btn-sm" href="{% url 'training:personal_create' plan.pk %}?date={{ day|date:'Y-m-d' }}{% if scope %}&amp;scope={{ scope }}{% endif %}{% if plan_choices|length > 1 %}&amp;plan={{ plan.pk }}{% endif %}">添加自主任务</a>
               {% endfor %}
             </div>
           {% endif %}

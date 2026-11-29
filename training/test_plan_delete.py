@@ -10,6 +10,7 @@ from django.utils import timezone
 from . import scheduling
 from .log_exemptions import ACTIONS
 from .models import TrainingChangeRecord, TrainingPlan, TrainingTask, TrainingTaskAttachment
+from .participation_ranges import ACTION as PARTICIPATION_RANGE_ACTION
 from .tests import TrainingFixtureMixin
 
 
@@ -128,6 +129,19 @@ class PlanDeleteTests(TrainingFixtureMixin, TestCase):
     def test_task_withdrawal_remains_protected(self):
         scheduling.audit(self.plan, self.admin, "撤回发布", after={"层级": "task"}, task=self.task)
         self.assertContains(self.client.get(self.url), "已有受保护的历史记录")
+
+    def test_draft_deletion_archives_dated_participant_adjustments(self):
+        day = self.plan.start_date.isoformat()
+        scheduling.audit(self.plan, self.admin, PARTICIPATION_RANGE_ACTION, after={
+            "start": day, "end": day, "user_ids": [self.member.pk], "participates": True,
+        })
+        preview = self.client.get(self.url)
+        self.assertContains(preview, "将保留 1 条按日期调整选手的记录")
+        response = self.client.post(self.url, {"token": preview.context["token"]})
+        self.assertRedirects(response, reverse("training:plan_list"), fetch_redirect_response=False)
+        self.assertTrue(TrainingChangeRecord.objects.filter(
+            deleted_plan__id=self.plan.pk, action=PARTICIPATION_RANGE_ACTION,
+        ).exists())
 
     def test_task_assignment_after_preview_blocks_delete(self):
         token = self.client.get(self.url).context["token"]

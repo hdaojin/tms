@@ -61,7 +61,7 @@ def _snapshot(plan, start, end, ids, reason):
         require_distinguishable_users(candidates, ids)
     dates = sorted(set(training_log_stat_slots(plan, start, end).values_list("day__date", flat=True)))
     unresolved = [day for day, (_, complete) in _daily_competitors(
-        plan, dates, include_backfill=False,
+        plan, dates, include_backfill=False, include_departures=False, include_adjustments=False,
     ).items() if not complete]
     if not unresolved:
         raise ValidationError("该区间没有需要补录名单的训练日。")

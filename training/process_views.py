@@ -96,8 +96,8 @@ def personal_edit(request, plan_pk=None, pk=None):
         if not plan.start_date <= fixed_date <= plan.end_date:
             raise Http404("自主任务日期必须位于计划周期内。")
         query = {"date": fixed_date.isoformat()}
-        if request.GET.get("scope") == "all":
-            query["scope"] = "all"
+        if (scope := request.GET.get("scope")) in ("week", "all"):
+            query["scope"] = scope
         if request.GET.get("plan") == str(plan.pk):
             query["plan"] = plan.pk
         query_string = urlencode(query)

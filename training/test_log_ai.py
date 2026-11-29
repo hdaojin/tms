@@ -176,7 +176,8 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.client.force_login(self.other)
         start = reverse("training:log_ai_start")
         board = self.client.get(reverse("training:my_training"))
-        self.assertContains(board, "编写训练日志")
+        self.assertNotContains(board, "编写训练日志")
+        self.assertNotContains(board, "上传训练日志")
         page = self.client.get(start)
         self.assertContains(page, "支持 Markdown。")
         self.assertNotContains(page, 'name="generate_section"')
@@ -1017,8 +1018,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
                     "title": "动态子任务",
                     "subtask_titles": ["配置地址", "测试路由"],
                     "skills": [matching.pk],
-                    "assign_all": "on",
-                    "assignment_configured": "on",
+                    "full_task_form": "on",
                     "coach_link": "/notes/training/",
                     "action": "publish",
                 },
@@ -1026,6 +1026,9 @@ class TrainingLogAITests(ProcessFixture, TestCase):
             302,
         )
         task = slot.tasks.get(title="动态子任务")
+        publish_url = reverse("training:publish_single_task", args=[self.plan.pk, task.pk])
+        preview = self.client.get(publish_url)
+        self.client.post(publish_url, {"token": preview.context["token"]})
         self.assertEqual([item["title"] for item in task.subtasks], ["配置地址", "测试路由"])
         self.assertEqual(task.coach_link, "/notes/training/")
         self.assertTrue(task.assign_all)

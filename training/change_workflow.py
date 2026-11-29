@@ -48,7 +48,7 @@ def apply_payload(plan, payload, actor):
     result = None
     for item in payload:
         if item["type"] == "swap":
-            apply_swap(plan, item)
+            apply_swap(plan, item, actor)
         elif item["type"] == "times":
             raise ValidationError("旧时段时间调整申请已停止生效，可驳回后按当前规则编辑计划。")
         elif item["type"] == "task":
@@ -63,6 +63,12 @@ def apply_payload(plan, payload, actor):
                 if current != item["before"] or task.updated_at.isoformat() != item["updated_at"]:
                     raise ValidationError("任务已经变化，请重新申请。")
             values = item["after"]
+            previous = item["before"]
+            if (
+                "assign_all" in values and values["assign_all"] != previous.get("assign_all", True)
+                or "competitors" in values and set(values["competitors"]) != set(previous.get("selected_competitors", ()))
+            ):
+                raise ValidationError("旧选手分配申请已停止生效，请驳回后在计划成员管理中调整。")
             if values.get("cancel"):
                 result = service.cancel_task(task, actor, values["reason"], _approved=True)
             else:
@@ -254,7 +260,7 @@ def swap_snapshot(slot):
     return {"date": slot.day.date.isoformat(), "day_id": slot.day_id, "revision": slot.revision, "tasks": [{"id": task.pk, "updated_at": task.updated_at.isoformat()} for task in slot.tasks.order_by("pk")], **service.slot_snapshot(slot)}
 
 
-def apply_swap(plan, item):
+def apply_swap(plan, item, actor):
     slots = list(TrainingScheduleSlot.objects.select_for_update().filter(pk__in=item["slots"], day__training_plan=plan).select_related("day__training_plan").order_by("pk"))
     by_id = {slot.pk: slot for slot in slots}
     if set(by_id) != set(item["slots"]) or len(by_id) != 2:
@@ -279,7 +285,7 @@ def apply_swap(plan, item):
     left.save()
     for slot in (left, right):
         for task in slot.tasks.select_for_update():
-            service._sync_task(task, slot, approved=True)
+            service._sync_task(task, slot, approved=True, actor=actor)
 
 
 @transaction.atomic

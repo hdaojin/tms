@@ -19,6 +19,7 @@ class UserProfileInline(admin.StackedInline):
     verbose_name = '用户信息'
     verbose_name_plural = '用户信息'
     extra = 1
+    readonly_fields = ("leave_date",)
     exclude = ('selected_permission_bundles', 'explicit_permissions')
 
 

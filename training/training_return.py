@@ -12,8 +12,8 @@ def return_params(params):
     except ValueError:
         return {}
     query = {"date": day.isoformat()}
-    if params.get("return_scope") == "all":
-        query["scope"] = "all"
+    if (scope := params.get("return_scope")) in ("week", "all"):
+        query["scope"] = scope
     if params.get("return_history") == "1":
         query["history"] = "1"
     if params.get("return_plan", "").isascii() and params.get("return_plan", "").isdigit():

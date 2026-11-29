@@ -147,7 +147,9 @@ class AdminProfileTests(TestCase):
     def test_admin_can_edit_and_locked_state_requires_unlock(self):
         response = self.client.get(self.url)
         self.assertTrue(response.context["can_edit_profile"])
-        self.assertTrue(all(not field.disabled for field in response.context["form"].fields.values()))
+        self.assertTrue(response.context["form"].fields["leave_date"].disabled)
+        self.assertTrue(all(not field.disabled for name, field in response.context["form"].fields.items()
+                            if name != "leave_date"))
         soup = BeautifulSoup(response.content, "html.parser")
         self.assertEqual(len(soup.select('input[name="email"]')), 1)
         self.assertEqual(soup.select_one('input[name="email"]')["form"], "profile-form")
@@ -205,10 +207,12 @@ class AdminProfileTests(TestCase):
         self.assertEqual(self.target.email, "locked-target@example.com")
 
     def test_invalid_data_keeps_inputs_and_neither_saves_nor_locks(self):
+        self.profile.leave_date = date(2026, 2, 1)
+        self.profile.save(update_fields=["leave_date"])
         for values in (
             {"email": "invalid"},
             {"birth_date": (timezone.localdate() + timedelta(days=1)).isoformat()},
-            {"join_date": "2026-03-01", "leave_date": "2026-02-01"},
+            {"join_date": "2026-03-01"},
         ):
             with self.subTest(values=values):
                 response = self.client.post(

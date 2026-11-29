@@ -68,7 +68,7 @@ def training_log_list_plans_for(user, today):
     return plans.filter(_log_plan_participation(user, plans) | Exists(own_logs))
 
 
-def _daily_competitors(plan, dates, *, include_backfill=True):
+def _daily_competitors(plan, dates, *, include_backfill=True, include_departures=True, include_adjustments=True):
     """按变更当天的最后一份名单统计，缺少完整记录时保留可核实的分配。"""
     participants = list(plan.participants.values_list("user_id", "is_active", "was_initial"))
     current = {pk for pk, active, _ in participants if active}
@@ -97,10 +97,7 @@ def _daily_competitors(plan, dates, *, include_backfill=True):
         # 有断档时，旧快照里的名单不能用来判断该日缺交。
         rosters[day] = (roster if complete or index == 0 else set(), complete)
 
-    if not include_backfill:
-        return rosters
-
-    if any(not complete for _, complete in rosters.values()):
+    if include_backfill and any(not complete for _, complete in rosters.values()):
         from .historical_rosters import confirmed_rosters
 
         for day, roster in confirmed_rosters(plan).items():
@@ -124,6 +121,17 @@ def _daily_competitors(plan, dates, *, include_backfill=True):
                 assigned[day].add(user_id)
         for day in incomplete_days:
             rosters[day] = (rosters[day][0] | assigned[day], False)
+    if include_adjustments:
+        from .participation_ranges import adjusted_roster, date_adjustments
+
+        decisions, _ = date_adjustments(plan, dates)
+        for day, adjustments in decisions.items():
+            roster, complete = rosters[day]
+            rosters[day] = adjusted_roster(roster, adjustments), complete or None in adjustments
+    if include_departures:
+        from .participation import apply_departures
+
+        return apply_departures(rosters)
     return rosters
 
 
@@ -135,7 +143,7 @@ def training_log_stat_slots(plan, start, end):
     ).exclude(period=TrainingScheduleSlot.Period.EARLY)
 
 
-def training_log_daily_rosters(plan, start, end):
+def training_log_daily_rosters(plan, start, end, *, include_departures=True, include_adjustments=True):
     slots = training_log_stat_slots(plan, start, end).values_list("day__date", "coaches_all", "coaches")
     coaches = defaultdict(set)
     named_coaches = defaultdict(set)
@@ -146,23 +154,36 @@ def training_log_daily_rosters(plan, start, end):
             if not coaches_all:
                 named_coaches[day].add(coach)
     coaches = dict(sorted(coaches.items()))
-    competitors = _daily_competitors(plan, coaches) if coaches else {}
+    competitors = _daily_competitors(
+        plan, coaches, include_departures=include_departures, include_adjustments=include_adjustments,
+    ) if coaches else {}
     return coaches, named_coaches, competitors
 
 
 def training_log_submission_statistics(user, *, plan, q="", date_from=None, date_to=None):
     from .log_exemptions import exempt_users, exemption_history, exemption_rules
+    from .participation import apply_departures
+    from .participation_ranges import adjusted_roster, date_adjustments
 
     if not training_log_statistics_plans_for(user).filter(pk=plan.pk).exists():
         return {}
     start = max(plan.start_date, date_from or plan.start_date)
     end = min(plan.end_date, date_to or plan.end_date, timezone.localdate())
-    coaches, named_coaches, competitors = training_log_daily_rosters(plan, start, end)
+    coaches, named_coaches, planned_competitors = training_log_daily_rosters(
+        plan, start, end, include_departures=False, include_adjustments=False,
+    )
     dates = list(coaches)
+    decisions, additions = date_adjustments(plan, dates)
+    competitors = apply_departures({
+        day: (adjusted_roster(roster, decisions.get(day, {})), complete or None in decisions.get(day, {}))
+        for day, (roster, complete) in planned_competitors.items()
+    })
+    recorded_competitors = {day: planned_competitors[day][0] | additions.get(day, set()) for day in dates}
     exemptions = exempt_users(exemption_rules(exemption_history(plan)), dates) if dates else {}
-    user_ids = set()
+    user_ids, expected_users = set(), set()
     for day in dates:
-        user_ids.update(coaches[day], competitors[day][0])
+        user_ids.update(coaches[day], recorded_competitors[day])
+        expected_users.update(coaches[day], competitors[day][0])
     if not (user.is_superuser or user.has_perm("training.view_all_traininglog")):
         user_ids.intersection_update({user.pk})
 
@@ -186,33 +207,42 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
         possible_competitors.update(historical_candidates(plan).filter(pk__in=people).values_list("pk", flat=True))
         for roster, _ in competitors.values():
             possible_competitors.update(roster & people.keys())
+    known_possible = apply_departures({
+        day: (adjusted_roster(possible_competitors, decisions.get(day, {})), False)
+        for day, (_, complete) in competitors.items() if not complete
+    })
     uncertain = set()
     rows = []
     for day in dates:
         roster, complete = competitors[day]
+        planned_roster = recorded_competitors[day]
         daily_competitors = roster & people.keys()
+        daily_planned_competitors = planned_roster & people.keys()
         daily_coaches = coaches[day] & people.keys()
         daily_named_coaches = named_coaches[day] & people.keys()
         exempt = exemptions[day]
         submitted = {
             pk: {"name": people[pk]["name"], "log_id": logs[day, pk]}
-            for pk in daily_competitors | daily_coaches
+            for pk in daily_planned_competitors | daily_coaches
             if (day, pk) in logs
         }
-        for eligible, required in ((daily_competitors, daily_competitors), (daily_coaches, daily_named_coaches)):
+        for eligible, required in ((daily_planned_competitors, daily_competitors), (daily_coaches, daily_named_coaches)):
             for pk in required - exempt:
                 people[pk]["expected"] += 1
             for pk in eligible & submitted.keys():
                 people[pk]["count"] += 1
         if not complete:
-            uncertain.update(possible_competitors - daily_competitors - exemptions[day])
+            uncertain.update(known_possible[day][0] - daily_competitors - exemptions[day])
+        known_required = daily_competitors if complete else {
+            pk for pk in daily_competitors if decisions.get(day, {}).get(pk) is True
+        }
         missing_competitors = sorted(
-            (people[pk]["name"], pk) for pk in daily_competitors - submitted.keys() - exempt
-        ) if complete else []
+            (people[pk]["name"], pk) for pk in known_required - submitted.keys() - exempt
+        )
         missing_coaches = sorted((people[pk]["name"], pk) for pk in daily_named_coaches - submitted.keys() - exempt)
         rows.append({
             "date": day,
-            "submitted_competitors": sorted((submitted[pk] for pk in roster & submitted.keys()), key=lambda p: p["name"]),
+            "submitted_competitors": sorted((submitted[pk] for pk in planned_roster & submitted.keys()), key=lambda p: p["name"]),
             "submitted_coaches": sorted((submitted[pk] for pk in coaches[day] & submitted.keys()), key=lambda p: p["name"]),
             "unsubmitted_competitors": [name for name, _ in missing_competitors],
             "unsubmitted_coaches": [name for name, _ in missing_coaches],
@@ -224,7 +254,10 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
         })
     for pk in uncertain:
         people[pk]["expected"] = None
-    ranked = sorted(people.values(), key=lambda p: (-p["count"], p["name"], p["user_id"]))
+    ranked = sorted(
+        (person for pk, person in people.items() if pk in expected_users or person["count"]),
+        key=lambda p: (-p["count"], p["name"], p["user_id"]),
+    )
     return {"rows": rows, "people": ranked, "chart_max": max(1, ranked[0]["count"]) if ranked else 1}
 
 

@@ -877,6 +877,7 @@ class TaskExecution(models.Model):
     revoked_at = models.DateTimeField("撤销时间", null=True, blank=True)
     revoked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="revoked_training_assignments", verbose_name="撤销人")
     revoke_reason = models.TextField("撤销原因", blank=True)
+    revoked_by_roster = models.BooleanField("因参与名单变化而撤销", default=False)
     legacy_status = models.CharField("历史原始状态", max_length=30, blank=True)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("最后更新时间", auto_now=True)
@@ -1018,6 +1019,20 @@ class TrainingPlanParticipant(TimestampedModel):
     class Meta:
         verbose_name = verbose_name_plural = "计划参与选手"
         constraints = [models.UniqueConstraint(fields=["training_plan", "user"], name="uniq_training_plan_participant")]
+
+
+class TrainingCompetitorDeparture(TimestampedModel):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name="选手")
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+", verbose_name="确认人",
+    )
+    applies_from = models.DateField("更正范围起始日")
+    leave_date = models.DateField("离开精英班日期", null=True, blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "选手离班日期变更"
+        ordering = ("pk",)
 
 
 class TrainingPlanStaff(TimestampedModel):

@@ -2,16 +2,6 @@
   if (window.tmsChecklistEditorLoaded) return;
   window.tmsChecklistEditorLoaded = true;
 
-  function updateAssignment(form) {
-    const control = form.querySelector('[name="assign_all"]');
-    const section = form.querySelector('[data-individual-assignment]');
-    if (control && section) section.hidden = control.checked;
-  }
-
-  document.addEventListener("change", (event) => {
-    if (event.target.matches('[data-task-editor] [name="assign_all"]')) updateAssignment(event.target.form);
-  });
-
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-subtask-add], [data-subtask-remove], [data-subtask-move]");
     if (!button) return;

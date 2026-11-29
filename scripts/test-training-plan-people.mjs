@@ -192,3 +192,37 @@ test("同名区分备注无效的候选人不可选", async () => {
   assert.match(invalid.textContent, /同名备注未填写或重复/);
   assert.equal(eligible.disabled, false);
 });
+
+test("日期名单全选只勾选可用选手，换日刷新后仍可取消全选", () => {
+  const code = readFileSync(new URL("../static/js/training-participation-roster.js", import.meta.url), "utf8");
+  const events = {};
+  const eligible = { checked: false };
+  const blocked = { checked: false };
+  const empty = { checked: true };
+  const form = {
+    querySelectorAll(selector) {
+      assert.equal(selector, 'input[name="users"]:not(:disabled)');
+      return [eligible];
+    },
+    querySelector: () => empty,
+  };
+  const button = { hidden: true, dataset: { rosterSelect: "all" }, closest: () => form };
+  let buttons = [button];
+  const click = (target) => events.click({ target: { closest: () => target } });
+  vm.runInNewContext(code, {
+    document: {
+      querySelectorAll: () => buttons,
+      addEventListener: (name, handler) => { events[name] = handler; },
+      body: { addEventListener: (name, handler) => { events[name] = handler; } },
+    },
+  });
+  assert.equal(button.hidden, false);
+  click(button);
+  assert.deepEqual([eligible.checked, blocked.checked, empty.checked], [true, false, false]);
+  const clear = { hidden: true, dataset: { rosterSelect: "none" }, closest: () => form };
+  buttons = [clear];
+  events["htmx:afterSwap"]();
+  assert.equal(clear.hidden, false);
+  click(clear);
+  assert.deepEqual([eligible.checked, empty.checked], [false, false]);
+});

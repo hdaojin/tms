@@ -175,17 +175,14 @@ def import_rosters(plan):
 
 
 @transaction.atomic
-def confirm_import(plan, user, payload, members, rosters=None):
+def confirm_import(plan, user, payload, rosters=None):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
     list(TrainingScheduleDay.objects.select_for_update().filter(training_plan=plan))
     list(TrainingScheduleSlot.objects.select_for_update().filter(day__training_plan=plan))
     list(TrainingTask.objects.select_for_update().filter(training_plan=plan))
     check_empty_plan(plan, user)
-    current_members = list(plan.participants.filter(is_active=True).order_by("user_id").values_list("user_id", flat=True))
     if rosters is not None and rosters != import_rosters(plan):
         raise ValidationError("计划负责教练或值班人员已经变化，请重新预览。")
-    if members != current_members:
-        raise ValidationError("计划参与选手已经变化，请重新预览。")
     scheduling.require_rosters(plan)
     if not payload:
         raise ValidationError("没有可导入的内容。")
