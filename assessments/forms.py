@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.forms import inlineformset_factory
 
-from accounts.services.users import get_user_display_name
+from accounts.services.users import get_user_snapshot_name
 from core.uploads import ASSESSMENT_DOCUMENT_UPLOAD_SPEC
 from core.utils.forms import ImmutableCodeFormMixin, StyledFormMixin
 from standards.forms import DefaultSkillProjectFormMixin
@@ -297,7 +297,7 @@ class AssessmentParticipantForm(StyledFormMixin, forms.ModelForm):
             if competition_person:
                 display_name = competition_person.name
             elif user:
-                display_name = get_user_display_name(user)
+                display_name = get_user_snapshot_name(user)
             else:
                 display_name = (cleaned.get("external_code") or "").strip()
         if not display_name:

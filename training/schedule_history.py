@@ -117,7 +117,8 @@ def decorate_history(records=(), changes=()):
         collect(record.after)
     for change in changes:
         collect(change.payload)
-    users = {user.pk: get_user_display_name(user) for user in get_user_model().objects.filter(pk__in=user_ids)}
+    users = {user.pk: get_user_display_name(user) for user in
+             get_user_model().objects.filter(pk__in=user_ids).select_related("profile")}
     domains = dict(TechnicalDomain.objects.filter(pk__in=domain_ids).values_list("pk", "name"))
     skills = dict(Skill.objects.filter(pk__in=skill_ids).values_list("pk", "name"))
 

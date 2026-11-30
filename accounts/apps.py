@@ -20,7 +20,7 @@ class AccountsConfig(AppConfig):
             def display_name(self):
                 """
                 用户显示名称
-                组合 last_name（姓）+ first_name（名），无姓名时显示提示。
+                按姓名及已填写的区分备注展示，无姓名时显示提示。
                 """
                 return get_user_display_name(self)
             

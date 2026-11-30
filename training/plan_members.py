@@ -2,7 +2,6 @@
 
 from django import forms
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -19,7 +18,7 @@ from .scheduling import audit, check_roster_removal, plan_manager, visible_plans
 
 ROSTER_LABELS = {"responsible_coaches": "负责教练", "duty_personnel": "值班人员"}
 
-SALT = "training.plan-members"
+SALT = "training.plan-members.v2"
 User = get_user_model()
 
 
@@ -28,23 +27,6 @@ class PlanMemberActionForm(StyledFormMixin, forms.Form):
         label="操作", choices=[("", "请选择操作"), ("add", "添加计划成员")],
         widget=forms.Select(attrs={"data-bulk-operation": ""}),
     )
-
-
-class ParticipantGroupsForm(StyledFormMixin, forms.Form):
-    elite_class = forms.BooleanField(
-        label="精英班（本周期全体选手）", required=False, initial=True,
-        widget=forms.CheckboxInput(attrs={"data-bulk-extra-selection": ""}),
-    )
-    groups = forms.ModelMultipleChoiceField(
-        label="用户角色", queryset=Group.objects.order_by("name"), required=False,
-        widget=forms.SelectMultiple(attrs={"data-bulk-extra-selection": ""}),
-    )
-
-    def selected_ids(self, plan):
-        eligible = candidates(plan)
-        if not self.cleaned_data["elite_class"]:
-            eligible = eligible.filter(groups__in=self.cleaned_data["groups"])
-        return set(eligible.values_list("pk", flat=True))
 
 
 class PlanRosterForm(StyledFormMixin, forms.Form):
@@ -220,7 +202,7 @@ def _state(plan, ids, operation):
     return users, state, changes
 
 
-def preview_members(*, actor, plan, ids, operation, return_query="", audience=""):
+def preview_members(*, actor, plan, ids, operation, return_query=""):
     plan = TrainingPlan.objects.get(pk=plan.pk)
     require_manager(actor, plan)
     ids = normalize_ids(ids)
@@ -228,13 +210,11 @@ def preview_members(*, actor, plan, ids, operation, return_query="", audience=""
     token = signing.dumps({
         "actor": actor.pk, "plan": plan.pk, "ids": ids, "operation": operation,
         "state": state, "return_query": return_query,
-        "audience": audience, "previous_audience": plan.implementation_audience,
     }, salt=SALT, compress=True)
     return {
-        "token": token, "operation": operation, "return_query": return_query, "audience": audience,
+        "token": token, "operation": operation, "return_query": return_query,
         "task_count": len({task.pk for task, _, _ in changes}),
-        "rows": [{"name": get_user_display_name(u), "note": getattr(getattr(u, "profile", None), "name_disambiguation", "")}
-                 for u in users],
+        "rows": [{"name": get_user_display_name(user)} for user in users],
     }
 
 
@@ -259,14 +239,6 @@ def confirm_members(*, actor, plan, token):
     if state != data["state"]:
         raise ValidationError("计划或所选成员状态已变化，请返回列表重新预览。")
     before = {"参与选手": sorted(plan.participants.filter(is_active=True).values_list("user_id", flat=True))}
-    after = {}
-    if data.get("audience"):
-        if data["previous_audience"] != plan.implementation_audience:
-            raise ValidationError("计划实施对象已变化，请重新预览。")
-        before["实施对象"] = plan.implementation_audience
-        plan.implementation_audience = data["audience"]
-        plan.save(update_fields=["implementation_audience", "updated_at"])
-        after["实施对象"] = plan.implementation_audience
     for user_id in data["ids"]:
         if data["operation"] == "add":
             participant, created = TrainingPlanParticipant.objects.get_or_create(training_plan=plan, user_id=user_id)
@@ -277,7 +249,7 @@ def confirm_members(*, actor, plan, token):
             participant = plan.participants.get(user_id=user_id)
             participant.is_active = False
             participant.save(update_fields=["is_active", "updated_at"])
-    after["参与选手"] = sorted(plan.participants.filter(is_active=True).values_list("user_id", flat=True))
+    after = {"参与选手": sorted(plan.participants.filter(is_active=True).values_list("user_id", flat=True))}
     apply_assignment_changes(plan, actor, changes, add=data["operation"] == "add",
                              reason="添加计划成员" if data["operation"] == "add" else "退出计划成员", now=now)
     audit(plan, actor, "添加计划成员" if data["operation"] == "add" else "退出计划成员", before=before, after=after)

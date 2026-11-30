@@ -14,13 +14,13 @@ def meeting_queryset_for(user, queryset=None):
     if not can_view_meeting(user):
         return queryset.none()
     if user.is_superuser:
-        return queryset.select_related("uploaded_by")
+        return queryset.select_related("uploaded_by__profile")
     roles = Meeting.visible_groups.through.objects.filter(meeting_id=OuterRef("pk"), group__user=user)
     people = Meeting.visible_users.through.objects.filter(meeting_id=OuterRef("pk"), user_id=user.pk)
     return (
         queryset.alias(_role_visible=Exists(roles), _person_visible=Exists(people))
         .filter(Q(is_public=True) | Q(uploaded_by_id=user.pk) | Q(_role_visible=True) | Q(_person_visible=True))
-        .select_related("uploaded_by")
+        .select_related("uploaded_by__profile")
     )
 
 

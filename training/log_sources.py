@@ -4,7 +4,7 @@ import json
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Prefetch
 
-from accounts.services.users import get_user_display_name
+from accounts.services.users import get_user_name
 from core.documents.limits import MAX_CONTENT_BYTES
 from standards.models import Skill, TechnicalDomain
 
@@ -160,7 +160,7 @@ def collect_sources(user, cycle, day):
         if counts and member.role == COACH:
             entry["fully_completed"] = sum(done == total for done, total in counts)
             entry["has_completion_counts"] = True
-        slot_teachers = {teacher.pk: get_user_display_name(teacher) for teacher in slot.coaches.all()}
+        slot_teachers = {teacher.pk: get_user_name(teacher) for teacher in slot.coaches.all()}
         teachers.update(slot_teachers)
         task_coaches[task.pk] = set(slot_teachers)
         overview = task.overview.strip()
@@ -216,7 +216,7 @@ def collect_sources(user, cycle, day):
     audiences = "、".join(dict.fromkeys(task.training_plan.implementation_audience for task in tasks))
     header = {
         "heading": f"{cycle.name}{cycle.skill_project.name}{audiences}",
-        "author": get_user_display_name(user),
+        "author": get_user_name(user),
         "date": day.isoformat(),
         "role": member.role,
         "teachers": "、".join(dict.fromkeys(teachers.values())) if member.role == STUDENT else "",

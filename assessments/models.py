@@ -11,7 +11,7 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 
-from accounts.services.users import get_user_display_name
+from accounts.services.users import get_user_snapshot_name
 from core.code_validators import assessment_code_validator, module_code_validator, validate_immutable_code
 from core.uploads import (
     ASSESSMENT_DOCUMENT_UPLOAD_SPEC,
@@ -419,7 +419,7 @@ class AssessmentParticipant(models.Model):
             if not self.country_or_region:
                 self.country_or_region = self.competition_person.country_or_region
         elif self.user_id and not self.display_name:
-            self.display_name = get_user_display_name(self.user)
+            self.display_name = get_user_snapshot_name(self.user)
         elif self.external_code and not self.display_name:
             self.display_name = self.external_code
 

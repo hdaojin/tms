@@ -3,7 +3,7 @@
   <dialog id="remove-member-{{ record.participant_id }}" class="modal">
     <div class="modal-box">
       <h3 class="text-lg font-bold">退出计划</h3>
-      <p class="py-4">{{ record.identity_label|default:record.display_name }}从今天起退出本计划。系统会撤销尚未开始的任务分配，并停止计算选手日志应交。已开始的任务和执行记录会保留。</p>
+      <p class="py-4">{{ record.display_name }}从今天起退出本计划。系统会撤销尚未开始的任务分配，并停止计算选手日志应交。已开始的任务和执行记录会保留。</p>
       <div class="modal-action">
         <form method="post" action="{% url 'training:plan_member_remove' record.participant_plan_id record.participant_id %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" hx-post="{% url 'training:plan_member_remove' record.participant_plan_id record.participant_id %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" hx-target="#participants" hx-swap="outerHTML">
           {% csrf_token %}<button class="btn btn-error" type="submit">确认退出</button>

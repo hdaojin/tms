@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import UserProfile
 from evidence.models import EvidenceSkillMap, KnowledgeEvidence
 from scoring.models import ScoringAspect, ScoringResult, ScoringScheme, ScoringSubCriterion
 from standards.models import Skill, SkillProject, TechnicalDomain, TechnicalDomainGroupScope
@@ -165,6 +166,7 @@ class AssessmentModelTests(TestCase):
         self.user.first_name = "三"
         self.user.last_name = "张"
         self.user.save(update_fields=["first_name", "last_name"])
+        UserProfile.objects.create(user=self.user, name_disambiguation="网络组")
         user_participant = AssessmentParticipant.objects.create(
             assessment=self.assessment,
             user=self.user,
@@ -194,6 +196,21 @@ class AssessmentModelTests(TestCase):
             display_name="临时裁判",
         )
         self.assertEqual(temporary.display_name, "临时裁判")
+
+    def test_participant_form_keeps_scoped_same_name_labels_for_snapshot(self):
+        self.user.last_name, self.user.first_name = "张", "三"
+        self.user.save(update_fields=["last_name", "first_name"])
+        UserProfile.objects.create(user=self.user, name_disambiguation="网络组")
+        data = {"assessment": self.assessment.pk, "role": self.competitor_role.pk, "user": self.user.pk}
+        unique = AssessmentParticipantForm(data)
+        self.assertTrue(unique.is_valid(), unique.errors)
+        self.assertEqual(unique.save(commit=False).display_name, "张三")
+
+        duplicate = User.objects.create_user("duplicate-user", last_name="张", first_name="三")
+        UserProfile.objects.create(user=duplicate, name_disambiguation="安全组")
+        shared = AssessmentParticipantForm(data)
+        self.assertTrue(shared.is_valid(), shared.errors)
+        self.assertEqual(shared.save(commit=False).display_name, "张三（网络组）")
 
     def test_participant_snapshot_is_not_changed_with_source_record(self):
         person = CompetitionPerson.objects.create(

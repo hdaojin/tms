@@ -28,7 +28,7 @@ class UserListTable(BaseTable):
             return mark_safe('<span title="同名备注未填写或重复">无法区分</span>')
         return format_html(
             '<input type="checkbox" class="checkbox checkbox-sm" name="users" value="{}" aria-label="选择{}" data-row-selection>',
-            record.pk, getattr(record, "identity_label", "") or get_user_display_name(record),
+            record.pk, get_user_display_name(record),
         )
 
     # 序号列
@@ -102,7 +102,7 @@ class UserListTable(BaseTable):
         return start_index + bound_row.row_counter
 
     def render_first_name(self, record):
-        return getattr(record, "identity_label", "") or get_user_display_name(record)
+        return get_user_display_name(record)
 
     def render_roles(self, record):
         role_badges = get_user_role_badges(record, size="badge-sm")

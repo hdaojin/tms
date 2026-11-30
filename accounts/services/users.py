@@ -13,15 +13,31 @@ DEFAULT_ROLE_BADGE_CLASS = "badge badge-soft badge-accent"
 NO_ROLE_BADGE_CLASS = "badge badge-soft"
 
 
+def get_user_name(user) -> str:
+    return f"{user.last_name}{user.first_name}".strip() or "未填写姓名"
+
+
+def get_user_snapshot_name(user) -> str:
+    """沿用已有留档规则，只有候选名单中已标注的同名者附带备注。"""
+    return getattr(user, "identity_label", "") or get_user_name(user)
+
+
+def normalize_identity_note(note) -> str:
+    return " ".join((note or "").splitlines()).strip()
+
+
+def format_user_display_name(name, note) -> str:
+    note = normalize_identity_note(note)
+    return f"{name}（{note}）" if note else name
+
+
 def get_user_display_name(user) -> str:
-    if label := getattr(user, "identity_label", ""):
-        return label
-    full_name = f"{user.last_name}{user.first_name}".strip()
-    return full_name or "未填写姓名"
+    profile = getattr(user, "profile", None)
+    return format_user_display_name(get_user_name(user), getattr(profile, "name_disambiguation", ""))
 
 
 def get_user_full_info(user) -> str:
-    return getattr(user, "identity_label", "") or get_user_display_name(user)
+    return get_user_display_name(user)
 
 
 def require_distinguishable_users(queryset, ids):
@@ -34,30 +50,30 @@ def require_distinguishable_users(queryset, ids):
         return
     rows = list(queryset.values_list("pk", "last_name", "first_name", "profile__name_disambiguation"))
     names = Counter((last + first).strip() for _, last, first, _ in rows)
-    labels = Counter(((last + first).strip(), (note or "").strip()) for _, last, first, note in rows)
+    labels = Counter(((last + first).strip(), normalize_identity_note(note)) for _, last, first, note in rows)
     for pk, last, first, note in rows:
-        name, note = (last + first).strip(), (note or "").strip()
+        name, note = (last + first).strip(), normalize_identity_note(note)
         if pk in chosen and names[name] > 1 and (not note or labels[(name, note)] > 1):
             raise ValidationError("同名人员的区分备注未填写或重复，请先完善资料。")
 
 
 def annotate_identity_labels(queryset):
-    """按当前可见查询集批量标注同名备注和无法区分的对象。"""
+    """按可见候选范围标记同名人员，并批量加载展示备注。"""
     from collections import Counter
     from django.db.models import BooleanField, Case, CharField, Value, When
 
     rows = list(queryset.values_list("pk", "last_name", "first_name", "profile__name_disambiguation").distinct())
     names = Counter((last + first).strip() for _, last, first, _ in rows)
-    notes = Counter(((last + first).strip(), (note or "").strip()) for _, last, first, note in rows)
+    notes = Counter(((last + first).strip(), normalize_identity_note(note)) for _, last, first, note in rows)
     labels, invalid = [], []
     for pk, last, first, note in rows:
-        name, note = (last + first).strip(), (note or "").strip()
+        name, note = (last + first).strip(), normalize_identity_note(note)
         if names[name] > 1:
             if not note or notes[(name, note)] > 1:
                 invalid.append(pk)
             if note:
-                labels.append(When(pk=pk, then=Value(f"{name or '未填写姓名'}（{note}）")))
-    return queryset.annotate(
+                labels.append(When(pk=pk, then=Value(format_user_display_name(name or "未填写姓名", note))))
+    return queryset.select_related("profile").annotate(
         identity_label=Case(*labels, default=Value(""), output_field=CharField()),
         identity_invalid=Case(When(pk__in=invalid, then=Value(True)), default=Value(False), output_field=BooleanField()),
     )

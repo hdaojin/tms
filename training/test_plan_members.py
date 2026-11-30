@@ -91,7 +91,7 @@ class PlanMembersTests(TrainingFixtureMixin, TestCase):
         self.client.force_login(self.admin)
         self.assertEqual(list(self.client.get(url).context["object_list"]), [])
 
-    def test_candidates_filter_and_direct_add(self):
+    def test_candidates_filter_and_preview_single_add(self):
         former = self.student_user("former", current=False)
         self.student_user("disabled", active=False)
         self.student_user("coach", role="coach")
@@ -103,41 +103,56 @@ class PlanMembersTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(self.url, {"mode": "add"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(set(response.context["table"].data.data.values_list("pk", flat=True)), {self.student.pk, former.pk})
-        response = self.client.post(self.url + "?mode=add&q=student", {
+        url = self.url + "?mode=add&q=student"
+        response = self.client.post(url, {
             "stage": "select", "operation": "add", "selection": "selected", "users": [self.student.pk],
         })
-        self.assertRedirects(response, self.url + "#participants")
+        self.assertContains(response, "将添加 1 位选手")
+        self.assertFalse(self.plan.participants.exists())
+        self.assertRedirects(self.client.post(url, {
+            "stage": "confirm_add", "token": response.context["preview"]["token"],
+        }), self.url + "#participants")
         self.assertTrue(self.plan.participants.filter(user=self.student, is_active=True, was_initial=False).exists())
         self.assertEqual(self.plan.change_records.get().action, "添加计划成员")
 
-    def test_group_add_freezes_eligible_members_at_preview(self):
+    def test_role_filter_keeps_preview_to_explicitly_selected_candidates(self):
         group = Group.objects.create(name="第一梯队")
-        disabled = self.student_user("disabled", active=False)
-        group.user_set.add(self.student, disabled)
         individual = self.student_user("individual")
-        url = self.url + "?mode=add"
+        unselected = self.student_user("unselected")
+        group.user_set.add(self.student, individual, unselected)
+        self.student_user("outside-role")
+        url = f"{self.url}?mode=add&role={group.pk}"
+        page = self.client.get(url)
+        self.assertSetEqual(set(page.context["object_list"].values_list("pk", flat=True)),
+                            {self.student.pk, individual.pk, unselected.pk})
+        self.assertNotContains(page, 'name="elite_class"')
+        self.assertNotContains(page, 'name="groups"')
+        self.assertRedirects(self.client.post(url, {
+            "stage": "select", "operation": "add", "selection": "selected",
+            "group_selection": "1", "elite_class": "on", "groups": [group.pk],
+        }), url)
         response = self.client.post(url, {
             "stage": "select", "operation": "add", "selection": "selected",
-            "group_selection": "1", "groups": [group.pk], "users": [individual.pk],
+            "group_selection": "1", "groups": [group.pk], "users": [self.student.pk, individual.pk],
         })
         self.assertContains(response, "将添加 2 位选手")
         self.assertFalse(self.plan.participants.exists())
         newcomer = self.student_user("newcomer")
         group.user_set.add(newcomer)
         self.assertRedirects(self.client.post(url, {
-            "stage": "confirm_groups", "token": response.context["preview"]["token"],
+            "stage": "confirm_add", "token": response.context["preview"]["token"],
         }), self.url + "#participants")
         self.assertSetEqual(set(self.plan.participants.values_list("user_id", flat=True)), {
             self.student.pk, individual.pk,
         })
         self.plan.refresh_from_db()
-        self.assertEqual(self.plan.implementation_audience, group.name)
+        self.assertEqual(self.plan.implementation_audience, "精英班")
 
     def test_cancel_add_preview_returns_to_filtered_candidates(self):
         url = self.url + "?mode=add&q=student"
         preview = self.client.post(url + "#participants", {
             "stage": "select", "operation": "add", "selection": "selected",
-            "group_selection": "1", "users": [self.student.pk],
+            "users": [self.student.pk],
         })
         cancel_url = url + "&section=participants#participants"
         self.assertContains(
@@ -214,7 +229,10 @@ class PlanMembersTests(TrainingFixtureMixin, TestCase):
         self.client.force_login(manager)
         self.assertIn(self.client.get(self.url).status_code, (403, 404))
         self.plan.schedulers.add(manager)
-        self.assertEqual(self.client.get(self.url).status_code, 200)
+        for params in ({}, {"mode": "add"}):
+            page = self.client.get(self.url, params)
+            self.assertEqual(page.status_code, 200)
+            self.assertNotIn("username", [column.name for column in page.context["table"].columns])
         preview = preview_members(actor=manager, plan=self.plan, ids=[self.student.pk], operation="add")
         manager.user_permissions.clear()
         with self.assertRaises(PermissionDenied):
@@ -309,10 +327,13 @@ class PlanMembersTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(self.url, {"mode": "add", "section": "participants"}, HTTP_HX_REQUEST="true")
         self.assertContains(response, "预览添加名单")
         self.assertNotContains(response, "<!DOCTYPE")
-        response = self.client.post(self.url + "?mode=add", {
+        preview = self.client.post(self.url + "?mode=add", {
             "stage": "select", "operation": "add", "selection": "selected", "users": [self.student.pk],
+        })
+        response = self.client.post(self.url + "?mode=add", {
+            "stage": "confirm_add", "token": preview.context["preview"]["token"],
         }, HTTP_HX_REQUEST="true")
-        self.assertContains(response, "已添加计划成员")
+        self.assertContains(response, "已添加预览名单中的选手")
         self.assertContains(response, "退出计划")
         self.assertNotContains(response, "预览添加名单")
         self.assertEqual(response.headers["HX-Push-Url"], self.url)
@@ -320,13 +341,19 @@ class PlanMembersTests(TrainingFixtureMixin, TestCase):
     def test_participant_table_shows_birth_date_and_age(self):
         from accounts.models import UserProfile
 
-        UserProfile.objects.create(user=self.student, birth_date=date(2008, 3, 4))
+        UserProfile.objects.create(user=self.student, birth_date=date(2008, 3, 4), leave_date=date(2026, 4, 1))
         TrainingPlanParticipant.objects.create(training_plan=self.plan, user=self.student)
         with patch("training.member_tables.timezone.localdate", return_value=date(2026, 3, 3)):
             response = self.client.get(self.url)
+            candidates = self.client.get(self.url, {"mode": "add"})
         self.assertContains(response, "出生日期")
+        self.assertContains(response, "离开日期")
+        self.assertContains(response, "2026-04-01")
         self.assertContains(response, "2008-03-04")
         self.assertContains(response, ">17<", html=False)
+        for page in (response, candidates):
+            columns = [column.name for column in page.context["table"].columns]
+            self.assertEqual(columns[columns.index("first_name") + 1], "username")
 
     def test_coach_selector_rejects_ineligible_users(self):
         self.student_user("coach", role="coach")

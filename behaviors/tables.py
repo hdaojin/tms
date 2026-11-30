@@ -2,6 +2,7 @@ import django_tables2 as tables
 from django.urls import reverse
 from django.utils.html import format_html
 
+from accounts.services.users import format_user_display_name
 from core.tables import ActionsColumn, BaseDateColumn, BaseTable
 
 from .models import ConductCategory, ConductItem, ConductRecord, ConductSeverity, ConductSeverityRule, format_conduct_score
@@ -45,7 +46,8 @@ class ConductSummaryTable(BaseTable):
         return value or '未关联周期'
 
     def render_student(self, record):
-        return (record['student__last_name'] + record['student__first_name']).strip() or '未填写姓名'
+        name = (record['student__last_name'] + record['student__first_name']).strip() or '未填写姓名'
+        return format_user_display_name(name, record['student__profile__name_disambiguation'])
 
     def render_competition(self, value, record):
         return format_conduct_score(value or 0) if record['cycle_id'] else '—'

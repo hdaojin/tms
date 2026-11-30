@@ -164,10 +164,11 @@ class ProfileForm(StyledFormMixin, forms.ModelForm):
         }
 
     def __init__(self, *args, **kwargs):
-        self.request = kwargs.pop("request", None)
+        actor = kwargs.pop("actor", None)
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             self.initial.setdefault("email", self.instance.user.email)
+        self.fields["name_disambiguation"].disabled = not (actor and actor.is_active and actor.is_superuser)
         self.fields["leave_date"].disabled = True
         self.fields["leave_date"].help_text = "由管理员在「管理激活状态与离开日期」中预览并确认。"
         # 锁定后，前台一律禁用填写（不区分管理员）。

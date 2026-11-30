@@ -60,6 +60,8 @@ def import_plan(request, pk):
                             get_user_model().objects.values_list("username", "last_name", "first_name")}
 
                 for record in records:
+                    if record["status"] != "错误":
+                        continue
                     for index in (5, 6):
                         cell = record["values"][index]
                         if cell is not None:
@@ -69,7 +71,9 @@ def import_plan(request, pk):
                                 raw = line.strip()
                                 suffix = "（主）" if raw.endswith("（主）") else "(主)" if raw.endswith("(主)") else ""
                                 key = raw.removesuffix(suffix).strip() if suffix else raw
-                                if key in accounts:
+                                if raw in accounts:
+                                    sanitized.append(accounts[raw])
+                                elif key in accounts:
                                     sanitized.append(accounts[key] + suffix)
                                 else:
                                     sanitized.append(line)

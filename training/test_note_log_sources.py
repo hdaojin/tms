@@ -11,6 +11,7 @@ from django.test import TestCase
 from pypdf import PdfReader
 from PIL import Image
 
+from accounts.models import UserProfile
 from core.documents.service import generate_document_pdf, render_document_html
 from core.documents.types import DocumentInput
 from core.documents.content import prepare_content
@@ -136,6 +137,15 @@ def test_note_pdf_pagination():
 
 
 class NoteLogSourcesTests(ProcessFixture, TestCase):
+    def test_formal_log_source_keeps_plain_author_name(self):
+        UserProfile.objects.update_or_create(user=self.coach, defaults={"name_disambiguation": "网络组"})
+        self.cycle_obj.status = "active"
+        self.cycle_obj.save(update_fields=["status"])
+        self.cycle_obj.members.filter(user=self.coach).update(is_current=True)
+        self.task()
+        source, _, _ = collect_sources(self.coach, self.cycle_obj, self.plan.start_date)
+        self.assertEqual(source["header"]["author"], self.coach.first_name)
+
     def test_images_bound_to_each_note_and_archived_in_private_draft(self):
         with TemporaryDirectory() as temp, self.settings(NOTES_ROOT=temp):
             root = Path(temp) / "debian"

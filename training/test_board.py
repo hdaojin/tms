@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import UserProfile
 from core.navigation import get_section_items
 
 from .models import (
@@ -17,6 +18,18 @@ from .test_process_refactor import ProcessFixture
 
 
 class TrainingBoardTests(ProcessFixture, TestCase):
+    def test_public_board_keeps_personal_display_notes_private(self):
+        UserProfile.objects.update_or_create(user=self.coach, defaults={"name_disambiguation": "网络组标识"})
+        TrainingBoardPlan.objects.create(training_plan=self.plan)
+        self.task(title="匿名大屏的训练任务")
+        board = self.client.get(reverse("training:board"))
+        self.assertContains(board, self.coach.first_name)
+        self.assertNotContains(board, "网络组标识")
+
+        self.client.force_login(self.admin)
+        plan = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
+        self.assertContains(plan, f"{self.coach.first_name}（网络组标识）")
+
     def test_task_detail_groups_content_and_separates_publication_expiry_and_execution(self):
         task = self.task(
             title="部署网络服务", subtask_titles=["安装服务", "验证配置"],

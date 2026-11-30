@@ -118,12 +118,14 @@ def plan_context(view, context):
     staff = scheduling.staff(user, plan)
     from .log_exemptions import ACTIONS as LOG_EXEMPTION_ACTIONS
 
-    history = plan.change_records.exclude(action__in=LOG_EXEMPTION_ACTIONS.values()).select_related("actor", "task")
+    history = plan.change_records.exclude(action__in=LOG_EXEMPTION_ACTIONS.values()).select_related("actor__profile", "task")
     if not staff:
         history = history.filter(task__schedule_slot__coaches=user).distinct()
     from .schedule_history import decorate_history
 
-    change_query = plan.schedule_changes.select_related("requested_by", "reviewed_by", "training_plan").prefetch_related("attachments")
+    change_query = plan.schedule_changes.select_related(
+        "requested_by__profile", "reviewed_by__profile", "training_plan"
+    ).prefetch_related("attachments")
     if not staff:
         change_query = change_query.filter(Q(confirmation_users=user) | Q(requested_by=user)).distinct()
     from django.core.paginator import Paginator
@@ -132,7 +134,9 @@ def plan_context(view, context):
     history, changes = decorate_history(history_page.object_list, change_query[:50])
     from .change_workflow import can_review, pending_coach_ids
     from django.contrib.auth import get_user_model
-    names = {person.pk: get_user_display_name(person) for person in get_user_model().objects.filter(pk__in={step["user_id"] for change in changes for step in change.confirmations})}
+    confirmer_ids = {step["user_id"] for change in changes for step in change.confirmations}
+    names = {person.pk: get_user_display_name(person) for person in
+             get_user_model().objects.filter(pk__in=confirmer_ids).select_related("profile")}
     for change in changes:
         change.training_plan = plan
         change.can_review = can_review(user, change)
@@ -151,7 +155,7 @@ def plan_context(view, context):
         can_approve=scheduling.can_approve(user, plan),
         periods=[(value, label) for value, label in TrainingScheduleSlot.Period.choices if value in configured_periods],
         filter_domains=plan.training_cycle.skill_tree_version_links.select_related("technical_domain"),
-        filter_coaches=plan.training_cycle.members.filter(role="coach").select_related("user"),
+        filter_coaches=plan.training_cycle.members.filter(role="coach").select_related("user__profile"),
         history=history,
         history_page=history_page,
         changes=changes,

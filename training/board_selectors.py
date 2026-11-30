@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Case, Count, F, OuterRef, Prefetch, Q, Subquery, When
 from django.utils.text import Truncator
 
-from accounts.services.users import get_user_display_name
+from accounts.services.users import get_user_name
 
 from .models import TaskExecution, TrainingScheduleDay, TrainingScheduleSlot, TrainingTask, TrainingTaskDomain
 from .scheduling import ACTIVE_KINDS
@@ -15,7 +15,7 @@ def _percentage(count, total):
 
 
 def _coach_names(coaches, all_coaches):
-    return ["全体"] if all_coaches else [get_user_display_name(coach) for coach in coaches.all()]
+    return ["全体"] if all_coaches else [get_user_name(coach) for coach in coaches.all()]
 
 
 def _slot_display(period, label, slot, now, task):

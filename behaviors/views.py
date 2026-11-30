@@ -73,7 +73,7 @@ class ConductRecordListView(LedgerList):
     )
 
     def get_base_queryset(self):
-        return super().get_base_queryset().select_related('cycle', 'student')
+        return super().get_base_queryset().select_related('cycle', 'student__profile')
 
     def apply_custom_filters(self, queryset):
         queryset = super().apply_custom_filters(queryset)

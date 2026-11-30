@@ -7,6 +7,7 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.services.users import get_user_name
 from core.models import AuditedModel
 from core.uploads import CONDUCT_ATTACHMENT_UPLOAD_SPEC, PrivateMediaStorage
 from core.utils.signals import register_file_cleanup_signals
@@ -232,7 +233,7 @@ def conduct_attachment_upload_to(instance, filename):
     """
     student = instance.student
     user_name = student.username if student else 'unknown'
-    display_name = getattr(student, 'display_name', user_name) or user_name
+    display_name = get_user_name(student) if student else user_name
     date_part = timezone.now().strftime('%Y%m%d')
     
     # 获取item名称，处理可能的None情况

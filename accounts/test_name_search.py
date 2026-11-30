@@ -27,7 +27,7 @@ class NameSearchTests(TestCase):
         unnamed = get_user_model().objects.create_user("hidden-id")
         self.assertEqual(get_user_display_name(unnamed), "未填写姓名")
 
-    def test_names_are_disambiguated_only_within_visible_scope(self):
+    def test_notes_display_even_when_name_is_unique_within_visible_scope(self):
         first = get_user_model().objects.create_user("private-one", last_name="张", first_name="三")
         second = get_user_model().objects.create_user("private-two", last_name="张", first_name="三")
         visible = get_user_model().objects.filter(pk__in=[first.pk, second.pk])
@@ -39,4 +39,11 @@ class NameSearchTests(TestCase):
         self.assertEqual(labels[first.pk], "张三（甲组）")
         self.assertEqual(labels[second.pk], "张三（乙组）")
         single = annotate_identity_labels(visible.filter(pk=first.pk)).get()
-        self.assertEqual(get_user_display_name(single), "张三")
+        self.assertEqual(get_user_display_name(single), "张三（甲组）")
+        self.assertFalse(single.identity_invalid)
+        self.assertEqual(get_user_display_name(first), "张三（甲组）")
+        self.assertEqual(user_name_search_ids(visible, "甲组"), [])
+        second.profile.name_disambiguation = "甲组"
+        second.profile.save(update_fields=["name_disambiguation"])
+        with self.assertRaises(ValidationError):
+            require_distinguishable_users(visible, [first.pk])

@@ -75,7 +75,8 @@ def search_students(queryset, query):
 def summarize_records(queryset):
     section = ConductPolicyRule.Section
     return queryset.order_by().values(
-        'student_id', 'student__first_name', 'student__last_name', 'cycle_id', 'cycle__name',
+        'student_id', 'student__first_name', 'student__last_name', 'student__profile__name_disambiguation',
+        'cycle_id', 'cycle__name',
     ).annotate(
         total_score=Sum('frozen_points'),
         competition=Sum('frozen_points', filter=Q(rule__section=section.COMPETITION)),

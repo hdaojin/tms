@@ -3,7 +3,7 @@
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db.models import BooleanField, Case, CharField, F, Value, When
+from django.db.models import BooleanField, Case, F, Value, When
 from django.http import HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -11,6 +11,7 @@ from django.utils import timezone
 from django_tables2 import SingleTableView
 
 from accounts.services.user_management import filter_users, normalize_ids
+from accounts.services.users import get_user_display_name, normalize_identity_note
 from accounts.user_management_forms import UserFilterForm
 from core.utils.breadcrumbs import breadcrumb_link
 from core.utils.listing import FilterableListMixin, ListFilterSpec
@@ -20,7 +21,7 @@ from .member_tables import PlanCandidateTable, PlanMemberTable
 from .models import TrainingPlanParticipant
 from .participation_ranges import date_adjustments
 from .plan_members import (
-    ParticipantGroupsForm, PlanMemberActionForm, PlanRosterForm, candidates, change_coaches, change_duty, confirm_members,
+    PlanMemberActionForm, PlanRosterForm, candidates, change_coaches, change_duty, confirm_members,
     ordered_duty, preview_members, require_manager, save_roster,
 )
 from .plan_people import eligible_staff
@@ -37,20 +38,20 @@ def staff_context(plan, role, *, error=""):
                    .select_related("profile").prefetch_related("groups"))
     all_people = {user.pk: user for user in [*eligible, *current]}
     names = Counter((user.last_name + user.first_name).strip() for user in all_people.values())
-    notes = Counter(((user.last_name + user.first_name).strip(), getattr(getattr(user, "profile", None),
-                    "name_disambiguation", "").strip()) for user in all_people.values())
+    notes = Counter(((user.last_name + user.first_name).strip(), normalize_identity_note(
+        getattr(getattr(user, "profile", None), "name_disambiguation", ""))) for user in all_people.values())
     current_ids = {user.pk for user in current}
     eligible_ids = {user.pk for user in eligible}
     max_order = max((user.duty_order for user in current), default=0) if role == "duty_personnel" else 0
 
     def row(user, index=0):
-        name = (user.last_name + user.first_name).strip() or "未填写姓名"
+        name = (user.last_name + user.first_name).strip()
         profile = getattr(user, "profile", None)
-        note = (getattr(profile, "name_disambiguation", "") or "").strip()
+        note = normalize_identity_note(getattr(profile, "name_disambiguation", ""))
         duplicate = names[name] > 1
         invalid = duplicate and (not note or notes[(name, note)] > 1)
-        terms = user_name_search_terms(name, getattr(profile, "name_pronunciation", "") or "")
-        return {"user": user, "label": f"{name}（{note}）" if duplicate and note else name,
+        terms = user_name_search_terms(name or "未填写姓名", getattr(profile, "name_pronunciation", "") or "")
+        return {"user": user, "label": get_user_display_name(user),
                 "invalid": invalid, "search": " ".join(terms).lower(),
                 "roles": " ".join(str(group.pk) for group in user.groups.all()) if user.pk in eligible_ids else "",
                 "ineligible": user.pk not in eligible_ids,
@@ -167,17 +168,13 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
             training_cycle_memberships__role="competitor",
         ).values_list("pk", "last_name", "first_name", "profile__name_disambiguation"))
         names = Counter((last + first).strip() for _, last, first, _ in people)
-        notes = Counter(((last + first).strip(), (note or "").strip()) for _, last, first, note in people)
-        labels, invalid = [], []
+        notes = Counter(((last + first).strip(), normalize_identity_note(note)) for _, last, first, note in people)
+        invalid = []
         for pk, last, first, note in people:
-            name, note = (last + first).strip(), (note or "").strip()
-            if names[name] > 1:
-                if not note or notes[(name, note)] > 1:
-                    invalid.append(pk)
-                if note:
-                    labels.append(When(pk=pk, then=Value(f"{name or '未填写姓名'}（{note}）")))
+            name, note = (last + first).strip(), normalize_identity_note(note)
+            if names[name] > 1 and (not note or notes[(name, note)] > 1):
+                invalid.append(pk)
         queryset = queryset.annotate(
-            identity_label=Case(*labels, default=Value(""), output_field=CharField()),
             identity_invalid=Case(When(pk__in=invalid, then=Value(True)), default=Value(False),
                                   output_field=BooleanField()),
         )
@@ -186,6 +183,12 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
 
     def get_table_class(self):
         return PlanCandidateTable if self.adding else PlanMemberTable
+
+    def get_table_kwargs(self):
+        kwargs = super().get_table_kwargs()
+        if not self.request.user.has_perm("accounts.view_all_profiles"):
+            kwargs["exclude"] = ("username",)
+        return kwargs
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -197,7 +200,6 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
             if self.adding else [],
             list_filter_reset_url=f"{self.request.path}?mode={self.request.GET['mode']}" if self.adding else self.request.path,
             participant_action_url=self.return_url(self.request.GET.urlencode()),
-            groups_form=ParticipantGroupsForm() if self.adding else None,
         )
         return context
 
@@ -245,39 +247,24 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
                 change_coaches(actor=request.user, plan=self.plan, ids=[request.POST.get("user")], operation="remove")
                 messages.success(request, "已移除负责教练。")
                 return redirect(self.return_url(request.GET.urlencode()) + "#coaches")
-            if request.POST.get("stage") == "confirm_groups" and self.adding:
+            if request.POST.get("stage") == "confirm_add" and self.adding:
                 confirm_members(actor=request.user, plan=self.plan, token=request.POST.get("token", ""))
                 messages.success(request, "已添加预览名单中的选手。")
+                if request.htmx:
+                    return self.participant_section(reset=True)
                 return redirect(reverse("training:plan_members", args=[self.plan.pk]) + "#participants")
             form = PlanMemberActionForm(request.POST)
             if request.POST.get("stage") != "select" or not self.adding or not form.is_valid() or request.POST.get("selection") != "selected":
                 raise ValidationError("请选择有效操作和当前页成员。")
             self.object_list = self.get_queryset()
             table = self.get_table()
-            selected = request.POST.getlist("users")
-            ids = normalize_ids(selected) if selected else []
+            ids = normalize_ids(request.POST.getlist("users"))
             if not set(ids) <= {row.record.pk for row in table.page.object_list}:
                 raise ValidationError("所选用户不属于当前筛选页，请重新选择。")
-            group_selection = request.POST.get("group_selection") == "1"
-            audience = ""
-            if group_selection:
-                groups_form = ParticipantGroupsForm(request.POST)
-                if not groups_form.is_valid():
-                    raise ValidationError("请选择有效的用户角色。")
-                groups = list(groups_form.cleaned_data["groups"])
-                if not groups_form.cleaned_data["elite_class"] and len(groups) == 1 and self.plan.implementation_audience == "精英班":
-                    audience = groups[0].name
-                ids = set(ids) | groups_form.selected_ids(self.plan)
-            preview = preview_members(actor=request.user, plan=self.plan, ids=ids, operation="add", audience=audience)
-            if group_selection or len(ids) > 1:
-                return render(request, "training/plan_participant_preview.html", {
-                    "preview": preview, "plan": self.plan, "return_url": self.return_url(request.GET.urlencode()),
-                })
-            confirm_members(actor=request.user, plan=self.plan, token=preview["token"])
-            messages.success(request, "已添加计划成员并更新后续任务分配。")
-            if request.htmx:
-                return self.participant_section(reset=True)
-            return redirect(reverse("training:plan_members", args=[self.plan.pk]) + "#participants")
+            preview = preview_members(actor=request.user, plan=self.plan, ids=ids, operation="add")
+            return render(request, "training/plan_participant_preview.html", {
+                "preview": preview, "plan": self.plan, "return_url": self.return_url(request.GET.urlencode()),
+            })
         except ValidationError as exc:
             if request.htmx and request.POST.get("stage") == "select":
                 return self.participant_section(error="；".join(exc.messages))

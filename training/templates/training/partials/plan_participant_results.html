@@ -1,10 +1,6 @@
 {% if adding %}
 <form method="post" action="{{ participant_action_url }}" data-bulk-list data-matching-count="{{ table.paginator.count }}" data-selection-label="位选手" novalidate>
   {% csrf_token %}<input type="hidden" name="stage" value="select"><input type="hidden" name="operation" value="add" data-bulk-operation><input type="hidden" name="selection" value="selected" data-selection-mode>
-  <input type="hidden" name="group_selection" value="1">
-  {% include "components/field.html" with field=groups_form.elite_class %}
-  {% include "components/field.html" with field=groups_form.groups %}
-  <p>取消「精英班」可按角色添加，也可以勾选下方的个人。预览将列出实际新增选手。</p>
   <div class="flex flex-wrap items-center gap-3 rounded-box border border-base-300 bg-base-100 p-3 mb-4">
     <button class="btn btn-sm btn-primary" type="submit">预览添加名单</button>
     <span class="text-sm" role="status" data-selection-status>已选择 0 位选手</span>

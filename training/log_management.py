@@ -135,7 +135,7 @@ def _logs(actor, ids, *, lock=False):
         )
         # 与计划发布、撤回等写操作串行，再重新判断日志能否删除。
         list(TrainingPlan.objects.filter(Exists(matching_logs)).order_by("pk").select_for_update().values_list("pk", flat=True))
-    logs = list(training_logs_deletable_by(actor, targets).select_related("author", "training_cycle").order_by("pk"))
+    logs = list(training_logs_deletable_by(actor, targets).select_related("author__profile", "training_cycle").order_by("pk"))
     if len(logs) != len(ids):
         raise ValidationError("部分日志已删除或无权访问，请返回列表重新选择。")
     return logs

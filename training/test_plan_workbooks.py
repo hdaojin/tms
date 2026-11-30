@@ -8,14 +8,30 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
+from accounts.models import UserProfile
 from . import scheduling
-from .plan_workbooks import TEMPLATE, build_plan_workbook, confirm_import, import_rosters, preview_import
+from .plan_workbooks import TEMPLATE, _person_ids, build_plan_workbook, confirm_import, import_rosters, preview_import
 from .test_process_refactor import ProcessFixture
 
 
 class PlanWorkbookTests(ProcessFixture, TestCase):
+    def test_workbook_matches_current_labels_and_unambiguous_legacy_names(self):
+        self.coach.last_name, self.coach.first_name = "张", "三"
+        self.coach.save(update_fields=["first_name", "last_name"])
+        UserProfile.objects.update_or_create(user=self.coach, defaults={"name_disambiguation": "主"})
+        self.slot.coaches.set([self.coach])
+        sheet = load_workbook(BytesIO(build_plan_workbook(self.plan)))['训练计划']
+        self.assertEqual(sheet['F4'].value, '张三（主）')
+        for label in ('张三', '张三(主)', '张三（主）', self.coach.username):
+            self.assertEqual(_person_ids(label, [self.coach]), (False, [self.coach.pk]))
+        self.other.last_name, self.other.first_name = '张', '三'
+        with self.assertRaisesMessage(ValidationError, '重名'):
+            _person_ids('张三', [self.coach, self.other])
+        self.assertEqual(_person_ids('张三（主）', [self.coach, self.other]), (False, [self.coach.pk]))
+
     def test_import_uses_full_page_through_preview_and_confirmation(self):
         self.empty_plan()
+        UserProfile.objects.update_or_create(user=self.coach, defaults={"name_disambiguation": "网络组"})
         self.client.force_login(self.admin)
         url = reverse("training:plan_import", args=[self.plan.pk])
         detail_url = reverse("training:plan_detail", args=[self.plan.pk])
@@ -30,6 +46,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         )
         preview = self.client.post(url, {"file": upload})
         self.assertContains(preview, "确认导入")
+        self.assertContains(preview, f"{self.coach.first_name}（网络组）")
         self.assertContains(preview, "任务首次发布时按训练当天的参与名单分配")
         self.assertNotContains(preview, self.student.username)
         self.assertNotContains(preview, 'hx-post=')

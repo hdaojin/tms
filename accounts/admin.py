@@ -12,6 +12,7 @@ from .services.permission_assignments import (
     sync_group_permission_assignments,
     sync_user_permission_assignments,
 )
+from .services.users import get_user_display_name
 
 class UserProfileInline(admin.StackedInline):
     model = UserProfile
@@ -22,9 +23,16 @@ class UserProfileInline(admin.StackedInline):
     readonly_fields = ("leave_date",)
     exclude = ('selected_permission_bundles', 'explicit_permissions')
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        profile = getattr(obj, 'profile', None)
+        if not (request.user.is_active and request.user.is_superuser) or (profile and profile.locked):
+            return (*fields, 'name_disambiguation')
+        return fields
+
 
 class CustomUserAdmin(DefaultUserAdmin):
-    # 修改列表字段，使用 full_name 作为姓名显示
+    list_select_related = ('profile',)
     list_display = ('username', 'full_name', 'groups_name', 'is_staff', 'is_active', 'date_joined')
     inlines =[UserProfileInline]
     form = UserPermissionBundleAdminForm
@@ -39,14 +47,18 @@ class CustomUserAdmin(DefaultUserAdmin):
     )
     
     def full_name(self, obj):
-        """显示姓名（姓+名），无则显示用户名"""
-        full_name = f"{obj.last_name}{obj.first_name}".strip()
-        return full_name or obj.username
+        return get_user_display_name(obj)
     full_name.short_description = '姓名' # type: ignore
 
     def groups_name(self, obj):
         return ", ".join([group.name for group in obj.groups.all()])
     groups_name.short_description = '角色' # type: ignore
+
+    def get_formsets_with_inlines(self, request, obj=None):
+        if request.method == 'POST' and obj is not None:
+            # 后台修改页已处于事务中，与前台资料保存共用用户行锁。
+            User.objects.select_for_update().only('pk').get(pk=obj.pk)
+        return super().get_formsets_with_inlines(request, obj)
 
     def get_deleted_objects(self, objs, request):
         deleted_objects, model_count, perms_needed, protected = (

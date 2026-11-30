@@ -73,6 +73,19 @@ class PersonalProfileTests(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, "locked@example.com")
 
+    def test_name_note_is_visible_but_owner_cannot_change_it(self):
+        self.profile.name_disambiguation = "网络组"
+        self.profile.save(update_fields=["name_disambiguation"])
+        response = self.client.get(self.url)
+        self.assertContains(response, "张三（网络组）")
+        self.assertNotContains(response, 'name="name_disambiguation"')
+        for action in ("save", "lock"):
+            self.assertRedirects(self.client.post(self.url, {
+                "action": action, "email": "new@example.com", "name_disambiguation": "伪造备注",
+            }), self.url)
+            self.profile.refresh_from_db()
+            self.assertEqual(self.profile.name_disambiguation, "网络组")
+
     def test_lock_confirmation_submits_current_profile_and_external_email(self):
         self.profile.notes = "保留的备注"
         self.profile.phone_number = "13800138000"
@@ -330,3 +343,47 @@ class AdminProfileTests(TestCase):
         self.assertRedirects(self.client.post(self.url, {"action": "invalid"}), self.url)
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.notes, "原资料")
+
+    def test_admin_can_save_name_note_only_after_unlocking(self):
+        self.assertContains(self.client.get(self.url), 'name="name_disambiguation"')
+        self.assertRedirects(self.client.post(self.url, {"action": "lock", "name_disambiguation": "网络组"}), self.url)
+        self.assertNotContains(self.client.get(self.url), 'name="name_disambiguation"')
+        for action in ("save", "unlock"):
+            self.assertRedirects(self.client.post(self.url, {"action": action, "name_disambiguation": "安全组"}), self.url)
+            self.profile.refresh_from_db()
+            self.assertEqual(self.profile.name_disambiguation, "网络组")
+        self.assertRedirects(self.client.post(self.url, {"action": "save", "name_disambiguation": "安全组"}), self.url)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.name_disambiguation, "安全组")
+
+    def test_django_admin_name_note_respects_permissions_and_profile_lock(self):
+        url = reverse("admin:auth_user_change", args=[self.target.pk])
+        field = "profile-0-name_disambiguation"
+        self.assertContains(self.client.get(url), f'name="{field}"')
+
+        self.profile.name_disambiguation = "原备注"
+        self.profile.locked = True
+        self.profile.save(update_fields=["name_disambiguation", "locked"])
+        self.assertNotContains(self.client.get(url), f'name="{field}"')
+        self.assertContains(self.client.get(url), "原备注")
+
+        self.profile.locked = False
+        self.profile.save(update_fields=["locked"])
+        staff = User.objects.create_user("profile-admin-staff", is_staff=True)
+        staff.user_permissions.set(Permission.objects.filter(
+            codename__in=["change_user", "change_userprofile"],
+            content_type__app_label__in=["auth", "accounts"],
+        ))
+        self.client.force_login(staff)
+        self.assertNotContains(self.client.get(url), f'name="{field}"')
+        response = self.client.post(url, {
+            "username": self.target.username, "is_active": "on", "_save": "保存",
+            "last_name": self.target.last_name, "first_name": self.target.first_name,
+            "date_joined_0": "2026-01-01", "date_joined_1": "08:00:00",
+            "profile-TOTAL_FORMS": "1", "profile-INITIAL_FORMS": "1",
+            "profile-0-id": self.profile.pk, "profile-0-notes": "后台更新资料", field: "伪造备注",
+        })
+        self.assertEqual(response.status_code, 302, str(response.context["errors"]) if response.context else "")
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.notes, "后台更新资料")
+        self.assertEqual(self.profile.name_disambiguation, "原备注")

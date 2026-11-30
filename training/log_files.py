@@ -4,7 +4,7 @@ import re
 from django.core.exceptions import ValidationError
 from django.core.files.utils import validate_file_name
 
-from accounts.services.users import get_user_display_name
+from accounts.services.users import get_user_name
 from core.uploads import PrivateMediaStorage
 
 
@@ -32,7 +32,7 @@ def build_log_filename(log, original_name):
         raise ValidationError("请先加入所选训练周期并设置选手或教练身份，再上传日志文件。")
     filename = (
         f"{log.training_cycle.skill_project.name}{log.training_date:%Y年%m月%d日}"
-        f"{member.get_role_display()}日志-{get_user_display_name(log.author)}{Path(original_name).suffix}"
+        f"{member.get_role_display()}日志-{get_user_name(log.author)}{Path(original_name).suffix}"
     )
     if re.search(r'[<>:"/\\|?*\x00-\x1f]', filename) or len(filename.encode("utf-8")) > 255:
         raise ValidationError("项目名称或姓名包含文件名不支持的字符，或生成的文件名过长，请先修改资料。")

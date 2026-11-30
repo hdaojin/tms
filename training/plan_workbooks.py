@@ -10,7 +10,7 @@ from django.db import transaction
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import from_excel
 
-from accounts.services.users import get_user_display_name
+from accounts.services.users import get_user_display_name, get_user_name
 from . import scheduling
 from .models import TrainingPlan, TrainingScheduleDay, TrainingScheduleSlot, TrainingTask
 
@@ -56,7 +56,7 @@ def build_plan_workbook(plan, user=None, *, import_template=False):
 
     tasks = TrainingTask.objects.none() if import_template else TrainingTask.objects.all() if user is None else visible_training_tasks_for(user)
     days = plan.schedule_days.prefetch_related(
-        "duty_coaches", "slots__coaches", "slots__domains", Prefetch("slots__tasks", queryset=tasks)
+        "duty_coaches__profile", "slots__coaches__profile", "slots__domains", Prefetch("slots__tasks", queryset=tasks)
     ).order_by("date")
     row = 3
     for day in days:
@@ -118,6 +118,7 @@ def build_plan_workbook(plan, user=None, *, import_template=False):
         instructions["A2"] = "模板每天保留四个时段。未设置的时段请将领域、训练任务和负责教练留空。"
         instructions["A3"] = "日期、星期、时段及表头保持不变；值班人员和备注按日期填写。"
         instructions["A4"] = "领域填写技术领域名称，或选择固定选项：综合、其他、休息、不安排。"
+        instructions["A5"] = "负责教练和值班人员可填写姓名或姓名（备注）；同名时请填写完整标识。多人每行一位。"
         instructions.column_dimensions["A"].width = 100
         from openpyxl.comments import Comment
         for day_index, day in enumerate(days):
@@ -138,9 +139,12 @@ def _person_ids(text, candidates):
             raise ValidationError("全体必须独占负责教练或值班人员单元格。")
         return True, []
     ids = []
+    aliases = [(user.pk, {get_user_display_name(user), get_user_name(user), user.username}) for user in candidates]
     for label in labels:
-        name = label.removesuffix("（主）").removesuffix("(主)").strip()
-        matches = [user.pk for user in candidates if get_user_display_name(user) == name or user.username == name]
+        matches = [pk for pk, names in aliases if label in names]
+        if not matches:
+            name = label.removesuffix("（主）").removesuffix("(主)").strip()
+            matches = [pk for pk, names in aliases if name in names]
         if len(matches) != 1:
             raise ValidationError("人员不存在、重名或不在计划对应名单中，请检查人员填写。")
         if matches[0] in ids:
@@ -211,8 +215,9 @@ def preview_import(plan, user, file):
         if area.min_col == area.max_col and area.min_col in {1, 2, 7, 8}:
             for row in range(area.min_row, area.max_row + 1):
                 merged[row, area.min_col] = sheet.cell(area.min_row, area.min_col)
-    coaches = list(plan.responsible_coaches.all())
-    duty_personnel = list(plan.duty_personnel.all())
+    coaches = list(plan.responsible_coaches.select_related("profile"))
+    duty_personnel = list(plan.duty_personnel.select_related("profile"))
+    names = {person.pk: get_user_display_name(person) for person in (*coaches, *duty_personnel)}
     has_participants = plan.participants.filter(is_active=True).exists()
     domains = list(plan.training_cycle.skill_tree_version_links.select_related("technical_domain"))
     slots = {
@@ -279,6 +284,7 @@ def preview_import(plan, user, file):
             if coach_text:
                 all_coaches, ids = _person_ids(coach_text, coaches)
                 after.update(coaches_all=all_coaches, coaches=ids)
+                values[5] = "全体" if all_coaches else "\n".join(names[pk] for pk in ids)
             for field in ("domains", "coaches", "primary_domain"):
                 if before[field] and before[field] != after[field]:
                     raise ValidationError("目标时段已有冲突排班，不允许覆盖。")
@@ -333,6 +339,7 @@ def preview_import(plan, user, file):
                 if day_before["duty_coaches"] and day_before["duty_coaches"] != duty_ids:
                     raise ValidationError("目标日期已有冲突值班人员。")
                 day_change["after"].update(duty_all=duty_all, duty_coaches=duty_ids)
+                values[6] = "全体" if duty_all else "\n".join(names[pk] for pk in duty_ids)
             if note:
                 if day_change["after"]["note"] and day_change["after"]["note"] != note:
                     raise ValidationError("同一日期的导入备注相互冲突。")

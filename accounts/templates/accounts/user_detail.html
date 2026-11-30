@@ -59,7 +59,9 @@
       {% endif %}
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         {% for field in form.visible_fields %}
-          {% if field.name != 'email' %}
+          {% if field.name == 'name_disambiguation' and field.field.disabled %}
+            <dl>{% include 'components/detail_field.html' with label=field.label value=profile.name_disambiguation|default:'—' %}</dl>
+          {% elif field.name != 'email' %}
             {% include 'components/field.html' with field=field %}
           {% endif %}
         {% endfor %}
@@ -86,7 +88,7 @@
       <dialog id="unlock-profile-modal" class="modal">
         <div class="modal-box">
           <h3 class="text-lg font-bold">确认解锁资料</h3>
-          <p class="py-4 text-sm text-base-content/70">仅解除资料锁定，不保存其他字段。解锁后，用户本人也可重新编辑。</p>
+          <p class="py-4 text-sm text-base-content/70">解锁后恢复个人资料编辑权限。姓名区分备注仍由超级管理员维护。</p>
           <div class="modal-action">
             <form method="post" action="{{ request.path }}">
               {% csrf_token %}

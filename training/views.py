@@ -123,7 +123,7 @@ class TrainingCycleDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
         if self.request.user.has_perm("training.change_trainingcycle") and "cycle_form" not in context:
             context["cycle_form"] = TrainingCycleForm(instance=self.object)
         if self.request.user.has_perm("training.view_trainingcyclemember"):
-            members = self.object.members.select_related("user").order_by("user__last_name", "user__first_name", "pk")
+            members = self.object.members.select_related("user__profile").order_by("user__last_name", "user__first_name", "pk")
             context["members_page"] = Paginator(members, 25).get_page(self.request.GET.get("members_page"))
         return context
 
@@ -617,7 +617,7 @@ class TrainingTaskDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
             content_task = task
         can_edit = bool(task.schedule_slot_id and can_fill(user, task.schedule_slot))
         can_skills = can_fill(user, task.schedule_slot, skills_only=True) if task.schedule_slot_id else task_manager(user, task.training_plan) and user.has_perm("training.change_trainingtask")
-        executions = visible_task_executions_for(user).filter(training_task=task).select_related("user")
+        executions = visible_task_executions_for(user).filter(training_task=task).select_related("user__profile")
         if not user.has_perm("training.view_taskexecution"):
             executions = executions.none()
         from .schedule_history import decorate_history
@@ -797,7 +797,7 @@ class TrainingLogListView(FilterableListMixin, ListPageMixin, TitleMixin, Permis
         queryset = filter_training_logs(user, self.request.GET, form=self.filter_form) if self.filter_form.is_valid() else TrainingLog.objects.none()
         return (
             queryset
-            .select_related("training_cycle", "author")
+            .select_related("training_cycle", "author__profile")
             .annotate(
                 execution_count=Count("executions"),
                 can_edit=Exists(training_logs_changeable_by(user).filter(pk=OuterRef("pk"))),

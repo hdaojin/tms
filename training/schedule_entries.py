@@ -87,9 +87,9 @@ def entry_context(view, day_table, *, matching_only=False):
     )
     active_tasks = TrainingTask.objects.filter(schedule_slot_id=OuterRef("pk")).exclude(status="cancelled")
     slots = TrainingScheduleSlot.objects.annotate(has_active_task=Exists(active_tasks)).select_related("primary_domain").prefetch_related(
-        "coaches", "domains", Prefetch("tasks", queryset=visible_tasks, to_attr="visible_tasks")
+        "coaches__profile", "domains", Prefetch("tasks", queryset=visible_tasks, to_attr="visible_tasks")
     )
-    days = plan.schedule_days.prefetch_related("duty_coaches", Prefetch("slots", queryset=slots)).order_by(
+    days = plan.schedule_days.prefetch_related("duty_coaches__profile", Prefetch("slots", queryset=slots)).order_by(
         "date"
     )
     active_filter = any(

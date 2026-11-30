@@ -51,8 +51,10 @@
           {# 表单字段 - 两列布局 #}
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             {% for field in form.visible_fields %}
-              {% if field.name != 'email' %}
-              {% include 'components/field.html' with field=field %}
+              {% if field.name == 'name_disambiguation' and field.field.disabled %}
+                <dl>{% include 'components/detail_field.html' with label=field.label value=profile.name_disambiguation|default:'—' %}</dl>
+              {% elif field.name != 'email' %}
+                {% include 'components/field.html' with field=field %}
               {% endif %}
             {% endfor %}
           </div>

@@ -163,7 +163,7 @@ def account_profile(request):
         profile = form.instance
     else:
         profile, _created = UserProfile.objects.get_or_create(user=request.user)
-        form = ProfileForm(instance=profile, request=request)
+        form = ProfileForm(instance=profile, actor=request.user)
 
     can_edit = (not profile.locked)
 
@@ -303,7 +303,7 @@ class UserDetailView(TitleMixin, LoginRequiredMixin, PermissionRequiredMixin, De
             message = {
                 "save": "用户资料已保存。",
                 "lock": "用户资料已保存并锁定。",
-                "unlock": "用户资料已解锁，用户本人也可重新编辑。",
+                "unlock": "用户资料已解锁。",
             }[action]
             messages.success(request, message)
             return redirect("accounts:user_detail", pk=self.object.pk)
@@ -315,7 +315,7 @@ class UserDetailView(TitleMixin, LoginRequiredMixin, PermissionRequiredMixin, De
         target_user = context["target_user"]
         if form is None:
             profile, _ = UserProfile.objects.get_or_create(user=target_user)
-            form = ProfileForm(instance=profile)
+            form = ProfileForm(instance=profile, actor=self.request.user)
         else:
             profile = form.instance
         can_manage_profile = self.request.user.is_active and self.request.user.is_superuser

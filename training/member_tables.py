@@ -56,21 +56,20 @@ class PlanCandidateTable(CycleCandidateTable):
     birth_date = BaseDateColumn(verbose_name="出生日期", accessor="profile__birth_date", orderable=True)
     age = AgeColumn(verbose_name="年龄", accessor="profile__birth_date", orderable=False)
 
-    def render_first_name(self, record):
-        return record.identity_label or super().render_first_name(record)
-
     class Meta(CycleCandidateTable.Meta):
-        fields = ("selection", "first_name", "roles", "birth_date", "age", "join_date")
+        fields = ("selection", "first_name", "username", "roles", "birth_date", "age", "join_date")
         sequence = fields
         exclude = tuple(field for field in CycleCandidateTable.Meta.exclude if field != "birth_date")
 
 
 class PlanMemberTable(PlanCandidateTable):
+    leave_date = BaseDateColumn(verbose_name="离开日期", accessor="profile__leave_date", orderable=True)
     participating = tables.BooleanColumn(verbose_name="参与中", yesno=("是", "否"))
     member_actions = tables.TemplateColumn(template_name="training/partials/plan_member_action.html",
                                            verbose_name="操作", orderable=False)
 
     class Meta(PlanCandidateTable.Meta):
-        fields = ("first_name", "roles", "birth_date", "age", "join_date", "leave_date", "participating", "member_actions")
+        fields = ("first_name", "username", "roles", "birth_date", "age", "join_date", "leave_date", "participating",
+                  "member_actions")
         sequence = fields
         exclude = (*[field for field in PlanCandidateTable.Meta.exclude if field != "leave_date"], "selection")

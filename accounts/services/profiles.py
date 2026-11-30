@@ -35,7 +35,7 @@ def update_profile(*, actor, target_id, action, data):
     if profile.locked:
         raise ValidationError("资料已锁定，请先由管理员解锁后再修改。")
 
-    form = ProfileForm(data, instance=profile)
+    form = ProfileForm(data, instance=profile, actor=operator)
     if not form.is_valid():
         return form
     target.email = form.cleaned_data["email"]
