@@ -75,6 +75,8 @@ sudo chown root:root /etc/tms/deploy.conf
 保留服务器已有的 `/etc/tms/deploy.conf`。候选 release 的代码和系统已安装的稳定入口位于不同目录，
 发布应用代码时不会自动替换稳定入口。更新脚本或模板后，旧计划需要重新生成。
 
+新版 `plan` 会比较候选版本的两个脚本和三个模板与系统安装文件，列出差异并停止。审阅候选版本后按上面的命令安装；不要直接以 root 执行浮动分支。若确认保留服务器自定义模板，安装匹配的两个脚本后运行 `plan --allow-custom-templates`，该参数仅允许模板不同，计划仍锁定实际模板哈希，变化后必须重新计划。首次从不具备此检查的旧入口升级时，仍须人工检查和同步，因为旧入口无法执行新检查。
+
 审阅 `/etc/tms/deploy.conf`。它只能保存域名、仓库、账户名等非秘密拓扑参数；数据库密码和 Django `SECRET_KEY`
 由首次 `apply` 生成，不能复制进部署配置、命令行、日志或版本库。
 
@@ -108,7 +110,7 @@ sudo tms-deploy manage check_document_pdf
 ```text
 tms-deploy inspect [--json]
 tms-deploy install-pdf-deps
-tms-deploy plan [--revision develop] [--first-install] [--json]
+tms-deploy plan [--revision develop] [--first-install] [--allow-custom-templates] [--json]
 tms-deploy apply <plan-id> --confirm-sha <完整SHA> [--skip-backup]
 tms-deploy verify [--json]
 tms-deploy status [--json]

@@ -35,6 +35,51 @@ def bash_run(script, *, check=True):
     return result
 
 
+@pytest.mark.parametrize(
+    ("changed", "allow_custom", "should_pass"),
+    [
+        (None, False, True),
+        ("scripts/deploy_tms.sh", True, False),
+        ("scripts/update_tms.sh", True, False),
+        ("deploy/production/tms.service", False, False),
+        ("deploy/production/tms-training-log-worker.service", False, False),
+        ("deploy/production/tms.caddy", False, False),
+        ("deploy/production/tms.caddy", True, True),
+    ],
+)
+def test_deployment_assets_require_matching_scripts_and_explicit_custom_templates(
+    tmp_path, changed, allow_custom, should_pass
+):
+    candidate = tmp_path / "candidate"
+    installed = tmp_path / "installed"
+    files = {
+        "scripts/deploy_tms.sh": "tms-deploy",
+        "scripts/update_tms.sh": "tms-update",
+        "deploy/production/tms.service": "tms.service",
+        "deploy/production/tms-training-log-worker.service": "tms-training-log-worker.service",
+        "deploy/production/tms.caddy": "tms.caddy",
+    }
+    installed.mkdir()
+    for source, target in files.items():
+        path = candidate / source
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("candidate", encoding="utf-8")
+        (installed / target).write_text("different" if source == changed else "candidate", encoding="utf-8")
+    with patch.dict(os.environ, {
+        "TMS_TEST_CANDIDATE": candidate.as_posix(),
+        "TMS_TEST_INSTALLED": installed.as_posix(),
+        "TMS_TEST_ALLOW_CUSTOM": str(int(allow_custom)),
+    }):
+        result = bash_run('''
+source "$1"
+check_deployment_assets "$TMS_TEST_CANDIDATE" "$TMS_TEST_INSTALLED/tms-deploy" \\
+    "$TMS_TEST_INSTALLED/tms-update" "$TMS_TEST_INSTALLED" "$TMS_TEST_ALLOW_CUSTOM"
+''', check=False)
+    assert (result.returncode == 0) == should_pass
+    if changed:
+        assert files[changed] in result.stderr
+
+
 def test_tls_modes_render_public_and_external_certificate_configs():
     result = bash_run('''
 set -Eeuo pipefail

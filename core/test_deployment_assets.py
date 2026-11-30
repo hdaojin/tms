@@ -25,7 +25,7 @@ class DeploymentAssetsTests(SimpleTestCase):
         script = self.deploy_script.read_text(encoding="utf-8")
         for command in (
             "inspect [--json]",
-            "plan [--revision REVISION] [--first-install] [--json]",
+            "plan [--revision REVISION] [--first-install] [--allow-custom-templates] [--json]",
             "apply PLAN_ID --confirm-sha FULL_SHA",
             "verify [--json]",
             "status [--json]",

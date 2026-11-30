@@ -7,7 +7,7 @@ case "${1:-}" in
     -h|--help|help|'')
         cat <<'EOF'
 用法：
-  tms-update plan [--revision develop] [--json]
+  tms-update plan [--revision develop] [--allow-custom-templates] [--json]
   tms-update apply PLAN_ID --confirm-sha FULL_SHA [--skip-backup]
   tms-update verify [--json]
   tms-update status [--json]

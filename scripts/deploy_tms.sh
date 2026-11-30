@@ -113,7 +113,7 @@ usage() {
 用法：
   tms-deploy inspect [--json]
   tms-deploy install-pdf-deps
-  tms-deploy plan [--revision REVISION] [--first-install] [--json]
+  tms-deploy plan [--revision REVISION] [--first-install] [--allow-custom-templates] [--json]
   tms-deploy apply PLAN_ID --confirm-sha FULL_SHA [--skip-backup]
   tms-deploy verify [--json]
   tms-deploy status [--json]
@@ -504,12 +504,37 @@ candidate_django() {
     fi
 }
 
+check_deployment_assets() {
+    local release_dir="$1" deploy_entry="$2" update_entry="$3" template_dir="$4" allow_custom="$5"
+    local source installed scripts_differ=0 templates_differ=0
+    local -a sources=(scripts/deploy_tms.sh scripts/update_tms.sh deploy/production/tms.service deploy/production/tms-training-log-worker.service deploy/production/tms.caddy)
+    local -a targets=("${deploy_entry}" "${update_entry}" "${template_dir}/tms.service" "${template_dir}/tms-training-log-worker.service" "${template_dir}/tms.caddy")
+    local index
+    for index in "${!sources[@]}"; do
+        source="${release_dir}/${sources[index]}"
+        installed="${targets[index]}"
+        [[ -f "${source}" && -f "${installed}" ]] || die "部署文件缺失：${source} 或 ${installed}"
+        if ! cmp -s "${source}" "${installed}"; then
+            warn "部署文件与候选版本不同：${installed}（${sources[index]}）"
+            if (( index < 2 )); then scripts_differ=1; else templates_differ=1; fi
+        fi
+    done
+    (( ! scripts_differ )) || die "请审阅并安装候选版本的部署脚本，再重新 plan；详见部署手册第 3 节。"
+    if (( templates_differ && ! allow_custom )); then
+        die "请审阅并同步部署模板，或确认保留现有模板后使用 --allow-custom-templates 重新 plan；详见部署手册第 3 节。"
+    fi
+    if (( templates_differ )); then
+        warn "已明确选择使用服务器现有模板，计划将锁定其哈希。"
+    fi
+}
+
 cmd_plan() {
-    local revision='' first_install=0
+    local revision='' first_install=0 allow_custom_templates=0
     while (($#)); do
         case "$1" in
             --revision) [[ $# -ge 2 ]] || die "--revision 缺少值"; revision="$2"; shift 2 ;;
             --first-install) first_install=1; shift ;;
+            --allow-custom-templates) allow_custom_templates=1; shift ;;
             --json) JSON=1; shift ;;
             *) die "未知参数：$1" ;;
         esac
@@ -542,11 +567,8 @@ cmd_plan() {
     install -d -m 0750 -o "${TMS_DEPLOY_USER}" -g "${TMS_DEPLOY_USER}" "${release_dir}"
     run_as_deployer bash -c 'set -Eeuo pipefail; git --git-dir="$1" archive "$2" | tar -x -C "$3"' \
         bash "${REPOSITORY_DIR}" "${sha}" "${release_dir}"
-    if [[ -f "${release_dir}/${TRAINING_LOG_WORKER_COMMAND}" ]]; then
-        cmp -s "${TEMPLATE_DIR}/tms.service" "${release_dir}/deploy/production/tms.service" &&
-            cmp -s "${TRAINING_LOG_WORKER_TEMPLATE}" "${release_dir}/deploy/production/tms-training-log-worker.service" ||
-            die "训练日志后台服务所需的模板与候选版本不同，请更新稳定模板后重新 plan。"
-    fi
+    require_root_owned_file /usr/local/sbin/tms-update
+    check_deployment_assets "${release_dir}" "$0" /usr/local/sbin/tms-update "${TEMPLATE_DIR}" "${allow_custom_templates}"
     printf '%s\n' "${sha}" >"${release_dir}/.tms-release-sha"
     chown "${TMS_DEPLOY_USER}:${TMS_DEPLOY_USER}" "${release_dir}/.tms-release-sha"
 
@@ -584,6 +606,8 @@ cmd_plan() {
         printf 'BASIC_AUTH_TRUSTED_CIDRS=%q\n' "${TMS_BASIC_AUTH_TRUSTED_CIDRS}"
         printf 'CREATED_AT=%q\n' "$(date -u '+%FT%TZ')"
         printf 'SCRIPT_SHA256=%q\n' "$(sha256sum "$0" | awk '{print $1}')"
+        printf 'UPDATE_SCRIPT_SHA256=%q\n' "$(sha256sum /usr/local/sbin/tms-update | awk '{print $1}')"
+        printf 'ALLOW_CUSTOM_TEMPLATES=%q\n' "${allow_custom_templates}"
         printf 'CONFIG_SHA256=%q\n' "$(sha256sum "${CONFIG_FILE}" | awk '{print $1}')"
         printf 'SERVICE_TEMPLATE_SHA256=%q\n' "$(sha256sum "${TEMPLATE_DIR}/tms.service" | awk '{print $1}')"
         printf 'WORKER_TEMPLATE_SHA256=%q\n' "$(sha256sum "${TRAINING_LOG_WORKER_TEMPLATE}" | awk '{print $1}')"
@@ -623,6 +647,9 @@ load_plan() {
     [[ -d "${RELEASE_DIR}" ]] || die "候选 release 不存在。"
     [[ "$(<"${RELEASE_DIR}/.tms-release-sha")" == "${SHA}" ]] || die "候选 SHA 标记不匹配。"
     [[ "$(sha256sum "$0" | awk '{print $1}')" == "${SCRIPT_SHA256}" ]] || die "部署入口自 plan 后已变化，请重新 plan。"
+    if [[ -n "${UPDATE_SCRIPT_SHA256:-}" ]]; then
+        [[ "$(sha256sum /usr/local/sbin/tms-update | awk '{print $1}')" == "${UPDATE_SCRIPT_SHA256}" ]] || die "更新入口自 plan 后已变化，请重新 plan。"
+    fi
     [[ "$(sha256sum "${CONFIG_FILE}" | awk '{print $1}')" == "${CONFIG_SHA256}" ]] || die "部署配置自 plan 后已变化，请重新 plan。"
     [[ "$(sha256sum "${TEMPLATE_DIR}/tms.service" | awk '{print $1}')" == "${SERVICE_TEMPLATE_SHA256}" ]] || die "systemd 模板已变化，请重新 plan。"
     [[ "$(sha256sum "${TRAINING_LOG_WORKER_TEMPLATE}" | awk '{print $1}')" == "${WORKER_TEMPLATE_SHA256:-}" ]] || die "训练日志后台服务模板已变化，请重新 plan。"
