@@ -34,7 +34,7 @@ def scheduled_tasks(cycle, day):
     return TrainingTask.objects.filter(
         training_plan__training_cycle=cycle,
         training_plan__published_at__isnull=False,
-        training_plan__schedule_published_at__isnull=False,
+        schedule_slot__day__schedule_published_at__isnull=False,
         schedule_slot__day__date=day,
         schedule_slot__is_configured=True,
         status=TrainingTask.Status.PUBLISHED,
@@ -80,7 +80,7 @@ def mark_task_viewed(task, user, peers=()):
         viewed_at__isnull=True, training_task__status=TrainingTask.Status.PUBLISHED,
         training_task__schedule_slot__ends_at__gt=now,
         training_task__training_plan__published_at__isnull=False,
-        training_task__training_plan__schedule_published_at__isnull=False,
+        training_task__schedule_slot__day__schedule_published_at__isnull=False,
     ).update(viewed_at=now, updated_at=now)
 
 

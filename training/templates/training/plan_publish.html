@@ -1,15 +1,58 @@
 {% extends 'layouts/app.html' %}
 {% block content %}
-<section class="card border border-base-300 bg-base-100 shadow-sm"><div class="card-body">
-  <h2 class="card-title">{{ page_title }} · {{ plan.title }}</h2>
-  {% if error %}<p class="alert alert-error">{{ error }}</p><a class="link" href="{{ request.path }}">重新预览</a>{% endif %}
-  {% if result %}
-    <p>共 {{ result.rows|length }} 项草稿任务。已发布和已取消的任务不在本次范围内。</p>
-    <div class="overflow-x-auto"><table class="table"><thead><tr><th>日期</th><th>时段</th><th>任务</th><th>分配选手</th><th>结果</th></tr></thead><tbody>
-      {% for row in result.rows %}<tr><td>{{ row.task.planned_date|date:'Y-m-d' }}</td><td>{% if row.task.schedule_slot %}{{ row.task.schedule_slot.get_period_display }}{% else %}未分时段{% endif %}</td><td>{{ row.task.title }}</td><td>{% for id, name in row.people %}{{ name }}{% if not forloop.last %}、{% endif %}{% empty %}—{% endfor %}</td><td>{% if row.error %}{{ row.error }}{% else %}可发布{% endif %}</td></tr>{% endfor %}
-    </tbody></table></div>
-    {% if token %}<form method="post">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}"><button class="btn btn-primary">{% if task_id %}确认发布任务{% else %}确认发布全部任务{% endif %}</button></form>{% else %}<p>请先处理所有无法发布的任务，再重新预览。</p>{% endif %}
-  {% endif %}
-  <a class="btn btn-ghost" href="{% url 'training:plan_detail' plan.pk %}">返回训练计划</a>
-</div></section>
+<section class="card border border-base-300 bg-base-100 shadow-sm">
+  <div class="card-body">
+    <h2 class="card-title">{{ title }} · {{ plan.title }}</h2>
+    {% if error %}<p class="alert alert-error">{{ error }}</p><a class="link" href="{{ request.get_full_path }}">重新预览</a>{% endif %}
+    {% if result %}
+      <p>本次可发布 {{ result.target_ids|length }} {% if schedule %}天排班{% else %}项任务{% endif %}。</p>
+      <div class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            {% if schedule %}
+              <tr><th scope="col">日期</th><th scope="col">值班与备注</th><th scope="col">时段安排</th><th scope="col">发布状态</th></tr>
+            {% else %}
+              <tr><th scope="col">日期</th><th scope="col">时段</th><th scope="col">任务</th><th scope="col">分配选手</th><th scope="col">发布状态</th></tr>
+            {% endif %}
+          </thead>
+          <tbody>
+            {% for row in result.rows %}
+              <tr>
+                {% if schedule %}
+                  <th scope="row">{{ row.day.date|date:'Y-m-d' }}</th>
+                  <td>{{ row.duty|join:'、'|default:'—' }}{% if row.day.note %}<p class="whitespace-pre-wrap">{{ row.day.note }}</p>{% endif %}</td>
+                  <td>
+                    <ul>
+                      {% for slot in row.slots %}
+                        <li>{{ slot.period }} · {{ slot.domains|join:'、'|default:slot.kind }}{% if slot.coaches %} · {{ slot.coaches|join:'、' }}{% endif %}</li>
+                      {% empty %}
+                        <li>无启用时段</li>
+                      {% endfor %}
+                    </ul>
+                  </td>
+                {% else %}
+                  <td>{{ row.task.planned_date|date:'Y-m-d' }}</td>
+                  <td>{{ row.task.schedule_slot.get_period_display|default:'未分时段' }}</td>
+                  <th scope="row">{{ row.task.title }}</th>
+                  <td>{% for id, name in row.people %}{{ name }}{% if not forloop.last %}、{% endif %}{% empty %}—{% endfor %}</td>
+                {% endif %}
+                <td>{% if row.error %}未纳入 · {{ row.error }}{% else %}可发布{% endif %}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="{% if schedule %}4{% else %}5{% endif %}">没有待发布的项目。</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if token %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="token" value="{{ token }}">
+          <button class="btn btn-primary">确认发布{% if schedule %}排班{% else %}任务{% endif %}</button>
+        </form>
+      {% endif %}
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ return_url }}">返回训练计划</a>
+  </div>
+</section>
 {% endblock %}

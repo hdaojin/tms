@@ -361,11 +361,11 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         listing = TrainingBoardPlan.objects.create(training_plan=self.plan)
         other_plan = type(self.plan).objects.create(
             training_cycle=self.cycle_obj, title="另一份上屏计划", start_date=self.plan.start_date,
-            end_date=self.plan.end_date, published_at=timezone.now(), schedule_published_at=timezone.now(),
+            end_date=self.plan.end_date, published_at=timezone.now(),
             created_by=self.admin,
         )
         TrainingBoardPlan.objects.create(training_plan=other_plan)
-        other_day = other_plan.schedule_days.create(date=task.planned_date)
+        other_day = other_plan.schedule_days.create(date=task.planned_date, schedule_published_at=timezone.now())
         other_slot = other_day.slots.create(period="afternoon", kind="comprehensive")
         TrainingTask.objects.create(
             training_plan=other_plan, schedule_slot=other_slot, planned_date=task.planned_date,
@@ -404,9 +404,9 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertContains(response, self.other.first_name)
         self.assertEqual(response.context["plans"][1]["statistics"]["task_total"], 0)
         TrainingTask.objects.filter(pk=task.pk).update(status="published")
-        type(self.plan).objects.filter(pk=self.plan.pk).update(schedule_published_at=None)
+        self.plan.schedule_days.update(schedule_published_at=None)
         self.assertNotContains(self.client.get(url), task.title)
-        type(self.plan).objects.filter(pk=self.plan.pk).update(schedule_published_at=timezone.now())
+        self.plan.schedule_days.update(schedule_published_at=timezone.now())
         type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=None)
         self.assertNotContains(self.client.get(url), self.plan.title)
         type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=timezone.now())
@@ -529,7 +529,8 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.client.post(url, {"action": "remove"})
         self.assertFalse(TrainingBoardPlan.objects.filter(training_plan=self.plan).exists())
 
-        type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=None, schedule_published_at=None)
+        type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=None)
+        self.plan.schedule_days.update(schedule_published_at=None)
         self.assertNotContains(self.client.get(detail), "加入大屏")
         response = self.client.post(url, {"action": "add"}, follow=True)
         self.assertContains(response, "只有已发布的训练计划可设置上屏")
@@ -564,7 +565,7 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertNotContains(self.client.get(board, {"fragment": 1}), "先做第一步")
 
     def test_withdrawing_plan_removes_listing_until_explicitly_added_again(self):
-        type(self.plan).objects.filter(pk=self.plan.pk).update(schedule_published_at=None)
+        self.plan.schedule_days.update(schedule_published_at=None)
         TrainingBoardPlan.objects.create(training_plan=self.plan)
         self.client.force_login(self.admin)
         url = reverse("training:withdraw_publication", args=[self.plan.pk, "plan"])

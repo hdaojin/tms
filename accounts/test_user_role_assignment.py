@@ -19,10 +19,11 @@ class BasicAccountTests(TestCase):
 
     def test_zero_permissions_can_see_panel_and_maintain_only_own_profile(self):
         self.assertFalse(self.user.get_all_permissions())
-        panel = self.client.get(reverse("accounts:home"))
-        self.assertContains(panel, "功能面板")
+        panel = self.client.get(reverse("dashboard"))
+        self.assertContains(panel, "首页")
+        self.assertNotContains(panel, "功能面板")
         self.assertContains(panel, reverse("accounts:profile"))
-        self.assertContains(panel, "用户中心")
+        self.assertContains(panel, "个人中心")
         self.assertEqual(self.client.get(reverse("accounts:profile")).status_code, 200)
         other = UserProfile.objects.create(user=self.other, notes="他人资料")
         result = self.client.post(

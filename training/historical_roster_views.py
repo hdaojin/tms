@@ -55,7 +55,7 @@ def historical_rosters(request, pk):
     title = "历史应交选手名单"
     members_url = reverse("training:plan_members", args=[pk])
     url = reverse("training:historical_rosters", args=[pk])
-    can_backfill = bool(plan.published_at and plan.schedule_published_at)
+    can_backfill = bool(plan.published_at and plan.schedule_days.filter(schedule_published_at__isnull=False).exists())
     form = None
     context = {
         "title": title, "plan": plan, "members_url": members_url, "can_backfill": can_backfill,

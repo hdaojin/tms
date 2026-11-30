@@ -94,6 +94,10 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
                 self.assertEqual(self.slot.kind, kind)
                 self.assertIsNone(self.slot.primary_domain_id)
                 self.assertTrue(scheduling.slot_complete(self.slot))
+                day = self.slot.day
+                day.duty_coaches.add(self.coach)
+                day.slots.filter(is_configured=True).exclude(pk=self.slot.pk).update(kind="rest")
+                scheduling.publish_schedule(self.plan, self.admin, day_ids=[day.pk])
                 sheet = load_workbook(BytesIO(build_plan_workbook(self.plan)))["训练计划"]
                 self.assertEqual(sheet["D4"].value, exported)
 
@@ -119,8 +123,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.assertEqual(self.plan.tasks.count(), 1)
 
     def empty_plan(self):
-        self.plan.schedule_published_at = None
-        self.plan.save(update_fields=["schedule_published_at", "updated_at"])
+        self.plan.schedule_days.update(schedule_published_at=None)
         for day in self.plan.schedule_days.all():
             day.duty_coaches.clear()
             day.duty_all, day.note = False, ""
@@ -135,7 +138,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.slot.refresh_from_db()
 
     def workbook(self, task="一个完整任务\n第二段说明"):
-        workbook = load_workbook(BytesIO(build_plan_workbook(self.plan)))
+        workbook = load_workbook(BytesIO(build_plan_workbook(self.plan, import_template=True)))
         sheet = workbook["训练计划"]
         # 本测试只导入第一天上午，其他日期/时段留空。
         for merged in list(sheet.merged_cells.ranges):
@@ -182,7 +185,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.assertEqual(task.status, "draft")
         self.assertEqual(task.executions.count(), 0)
         self.assertEqual(task.selected_competitors.count(), 0)
-        self.assertIsNone(self.plan.schedule_published_at)
+        self.assertFalse(self.plan.schedule_days.filter(schedule_published_at__isnull=False).exists())
         self.slot.refresh_from_db()
         self.assertEqual(self.slot.primary_domain_id, self.linux.pk)
         with self.assertRaisesMessage(ValidationError, "已有任务"):
@@ -196,11 +199,12 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.client.force_login(self.admin)
         publish_url = reverse("training:schedule_publish", args=[self.plan.pk])
         detail = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
-        self.assertContains(detail, f'action="{publish_url}"', html=False)
-        response = self.client.post(publish_url, follow=True)
-        self.assertContains(response, "排班已发布")
+        self.assertContains(detail, f'href="{publish_url}"', html=False)
+        preview = self.client.get(publish_url)
+        response = self.client.post(publish_url, {"token": preview.context["token"]}, follow=True)
+        self.assertContains(response, "已发布排班")
         self.plan.refresh_from_db()
-        self.assertIsNotNone(self.plan.schedule_published_at)
+        self.assertTrue(self.plan.schedule_days.filter(schedule_published_at__isnull=False).exists())
         task.refresh_from_db()
         self.assertEqual(task.status, "draft")
         self.plan.participants.filter(user=self.student).update(is_active=False)

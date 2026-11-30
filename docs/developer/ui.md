@@ -3,7 +3,7 @@
 ## 布局入口
 
 - 后台登录后页面：`{% extends "layouts/app.html" %}`。
-- 首页、错误页、邀请页、flatpages、公开展示页：`layouts/minimal.html`，默认带公共顶部导航、当前区域侧边栏和页脚。
+- 首页、错误页、邀请页、flatpages、公开展示页：`layouts/minimal.html`，默认带公共顶部导航、全站侧边栏和页脚。
 - 登录、注册、找回密码：`layouts/auth.html`，内容写入 `{% block auth_content %}`，不显示公共侧边栏和页脚。
 - 打印页面：`layouts/print.html`。
 - 纯 HTMX 局部响应：`layouts/htmx.html` 或 `template.html#partial_name`。
@@ -91,10 +91,11 @@ return render(request, "demo/list.html#results", context)
 
 ## 导航
 
-- 顶部导航入口由 `core/config/navigation.yml` 的 `layouts.header` 控制，只渲染纯文字。
+- 顶部导航入口由 `core/config/navigation.yml` 的 `layouts.header` 控制，只渲染有权访问的「首页、标准、训练、竞赛、关于」。首页卡片由 `layouts.dashboard` 控制，并按侧栏的业务顺序排列。
 - `core/config/navigation.yml` 的解析结果会进入 Django 缓存，并遵守 `CACHE_TIMEOUT`；开发时如需同时验证缓存命中与快速刷新，可在 `.env` 中调低 `CACHE_TIMEOUT`，等待 TTL 到期后观察变更，无需重启 `runserver`。
 - “关于”入口使用 flatpage 路径 `/about/site/`，不要新增并行 AboutView。
-- 有子菜单的侧边菜单默认折叠；当前路径只允许一个最具体的菜单项 `active=True`，父级只负责 `expanded=True`。
+- 桌面侧边栏与移动端抽屉共用 `core/config/navigation.yml` 中按权限过滤的全站业务菜单。教学笔记阅读页的桌面左栏显示课程目录。
+- 新页面只高亮一个最具体的可见菜单项，并展开它所在的各级菜单组。用户可以在当前页面手动展开其他组，切换页面后恢复默认状态。
 - 父级菜单只用于展开/收起；如果父级也需要访问入口，请显式提供“概览”子项。
 
 ## 表格

@@ -103,8 +103,8 @@ def account_signup(request):
 
 def account_home(request):
     return render(request, 'accounts/home.html', {
-        'title': '功能面板',
-        'title_icon': 'icon-[tabler--user]',
+        'title': '首页',
+        'title_icon': 'icon-[tabler--home]',
         'user': request.user
     })
 

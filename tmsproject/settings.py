@@ -209,7 +209,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # 认证相关设置
 # LOGIN_URL = '/accounts/login/'
-LOGIN_REDIRECT_URL = '/accounts/home/'  # 登录成功后跳转的页面
+LOGIN_REDIRECT_URL = 'dashboard'  # 登录成功后跳转的页面
 # LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 

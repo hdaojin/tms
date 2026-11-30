@@ -58,7 +58,7 @@ def state(plan, user, action, *, preview=True):
         targets = []
         if tasks:
             raise ValidationError("请先清空全部任务。")
-        if plan.schedule_published_at:
+        if plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
             raise ValidationError("请先撤回排班发布。")
         if entry_operations.has_execution_facts(plan.tasks.all()):
             raise ValidationError("计划中存在任务执行或进度事实，不能清空排班。")

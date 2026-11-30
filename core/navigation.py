@@ -15,7 +15,7 @@ from core.config_loader import ConfigurationError, load_yaml_mapping
 from core.permissions.registry import get_declared_permission_labels
 
 
-CACHE_NS = "tms:navigation:v2"
+CACHE_NS = "tms:navigation:v4"
 SCOPED_VISIBILITY = {
     "conduct_records": "behaviors.selectors.can_view_records",
     "conduct_summaries": "behaviors.selectors.can_view_summaries",
@@ -255,9 +255,11 @@ def _mark_active(items: list[NavigationItem], request) -> None:
             collect(child)
 
     def mark_branch(item: NavigationItem) -> bool:
-        child_contains_target = any(mark_branch(child) for child in item.children)
+        child_contains_target = False
+        for child in item.children:
+            child_contains_target = mark_branch(child) or child_contains_target
         item.active = item is best_item
-        item.expanded = child_contains_target
+        item.expanded = child_contains_target or (item.active and item.has_children)
         return item.active or child_contains_target
 
     for item in items:
@@ -273,10 +275,7 @@ def _section_for_slug(section_slug: str) -> dict | None:
     return None
 
 
-def get_section_items(section_slug: str, user, request=None) -> list[NavigationItem]:
-    section = _section_for_slug(section_slug)
-    if not section:
-        return []
+def _get_section_items(section: dict, user, request) -> list[NavigationItem]:
     items: list[NavigationItem] = []
     visibility_cache = {}
     if request is not None and getattr(request, "user", None) == user:
@@ -284,39 +283,57 @@ def get_section_items(section_slug: str, user, request=None) -> list[NavigationI
             request._tms_nav_visibility = {}
         visibility_cache = request._tms_nav_visibility
     for raw_item in section.get("items", []) or []:
-        item = _filter_item(_build_item(raw_item, section_slug), user, visibility_cache)
+        item = _filter_item(_build_item(raw_item, section.get("key")), user, visibility_cache)
         if item is not None:
             items.append(item)
+    return items
+
+
+def get_section_items(section_slug: str, user, request=None) -> list[NavigationItem]:
+    section = _section_for_slug(section_slug)
+    if not section:
+        return []
+    items = _get_section_items(section, user, request)
     if request is not None:
         _mark_active(items, request)
     return items
 
 
-def get_visible_sections(user, request=None, *, layout_key: str | None = None, include_items: bool = False) -> list[dict]:
-    desired = get_layout_sections(layout_key) if layout_key else [section.get("key") for section in get_sections()]
+def _visible_section_items(sections, user, request):
+    for section in sections:
+        if not section or (section.get("login_required", True) and isinstance(user, AnonymousUser)):
+            continue
+        items = _get_section_items(section, user, request)
+        if items:
+            yield section, items
+
+
+def get_sidebar_items(request) -> list[NavigationItem]:
+    if not hasattr(request, "_tms_sidebar_items"):
+        items = [item for _, items in _visible_section_items(get_sections(), request.user, request) for item in items]
+        _mark_active(items, request)
+        request._tms_sidebar_items = items
+    return request._tms_sidebar_items
+
+
+def get_visible_sections(user, request=None, *, layout_key: str | None = None) -> list[dict]:
+    sections = [_section_for_slug(slug) for slug in get_layout_sections(layout_key)] if layout_key else get_sections()
     visible_sections: list[dict] = []
-    for section_slug in desired:
-        section = _section_for_slug(section_slug)
-        if not section:
-            continue
-        login_required = bool(section.get("login_required", True))
-        if login_required and isinstance(user, AnonymousUser):
-            continue
-        items = get_section_items(section_slug, user, request=request)
-        if not items:
-            continue
+    for section, items in _visible_section_items(sections, user, request):
+        if request is not None:
+            _mark_active(items, request)
+        section_slug = section.get("key")
+        label = section.get("label", section_slug)
         section_data = {
             "key": section_slug,
             "slug": section_slug,
-            "label": section.get("label", section_slug),
+            "label": section.get("header_label", label) if layout_key == "header" else label,
             "description": section.get("description", ""),
             "icon_class": section.get("icon_class", ""),
             "url": _first_item_url(items) or "#",
             "active": any(item.active or item.expanded for item in items),
             "count": len(items),
         }
-        if include_items:
-            section_data["items"] = items
         visible_sections.append(section_data)
     return visible_sections
 

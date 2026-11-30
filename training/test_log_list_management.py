@@ -52,10 +52,13 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         self.url = reverse("training:log_list")
 
     def create_plan(self, cycle, start, end, **kwargs):
-        return TrainingPlan.objects.create(
+        plan = TrainingPlan.objects.create(
             training_cycle=cycle, title=kwargs.pop("title", "训练计划"), start_date=start, end_date=end,
-            created_by=self.manager, published_at=timezone.now(), schedule_published_at=timezone.now(), **kwargs,
+            created_by=self.manager, published_at=timezone.now(), **kwargs,
         )
+        day = plan.schedule_days.create(date=start, schedule_published_at=timezone.now())
+        day.slots.create(period="morning", kind="general")
+        return plan
 
     def grant(self, user, *codes):
         user.user_permissions.add(*Permission.objects.filter(
@@ -293,8 +296,7 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         historical = self.create_plan(self.period, date(2026, 1, 1), date(2026, 1, 2))
         url = reverse("training:log_delete", args=[self.log.pk])
         self.assertEqual(self.client.post(url).status_code, 404)
-        historical.schedule_published_at = None
-        historical.save(update_fields=["schedule_published_at"])
+        historical.schedule_days.update(schedule_published_at=None)
         self.assertEqual(self.client.post(url).status_code, 404)
         self.assertTrue(TrainingLog.objects.filter(pk=self.log.pk).exists())
 

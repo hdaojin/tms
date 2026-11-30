@@ -116,13 +116,13 @@ class AccountHomeTestCase(TestCase):
 		self.client.force_login(self.user)
 
 	def test_account_home_shows_conduct_section(self):
-		response = self.client.get(reverse('accounts:home'))
+		response = self.client.get(reverse('dashboard'))
 
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, '奖惩')
 
 	def test_account_home_section_cards_use_three_column_centered_layout(self):
-		response = self.client.get(reverse('accounts:home'))
+		response = self.client.get(reverse('dashboard'))
 
 		self.assertEqual(response.status_code, 200)
 		soup = BeautifulSoup(response.content, 'html.parser')

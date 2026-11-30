@@ -44,8 +44,7 @@ class PlanClearTests(ProcessFixture, TestCase):
         self.assertTrue(task.executions.filter(revoked_at__isnull=False).exists())
         old_domains = list(task.domain_links.values_list("technical_domain_id", flat=True))
         old_coaches = list(task.coach_links.values_list("user_id", flat=True))
-        self.plan.schedule_published_at = None
-        self.plan.save(update_fields=["schedule_published_at", "updated_at"])
+        self.plan.schedule_days.update(schedule_published_at=None)
         state = plan_clear.state(self.plan, self.admin, "clear_schedule")
         plan_clear.execute(self.plan, self.admin, "clear_schedule", "调整", state["digest"])
         slot.refresh_from_db()
@@ -76,8 +75,7 @@ class PlanClearTests(ProcessFixture, TestCase):
         execution.save(update_fields=["started_at", "updated_at"])
         task.status = "cancelled"
         task.save(update_fields=["status", "updated_at"])
-        self.plan.schedule_published_at = None
-        self.plan.save(update_fields=["schedule_published_at", "updated_at"])
+        self.plan.schedule_days.update(schedule_published_at=None)
         with self.assertRaisesMessage(ValidationError, "执行或进度"):
             plan_clear.state(self.plan, self.admin, "clear_schedule")
 

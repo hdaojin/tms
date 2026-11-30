@@ -47,7 +47,7 @@ def historical_candidates(plan):
 
 
 def _snapshot(plan, start, end, ids, reason):
-    if not plan.published_at or not plan.schedule_published_at:
+    if not plan.published_at or not plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         raise ValidationError("计划和排班均发布后才能补录历史名单。")
     if not plan.start_date <= start <= end <= plan.end_date or end >= timezone.localdate():
         raise ValidationError("日期区间须在计划范围内，且早于今天。")

@@ -90,7 +90,7 @@ def public_board_plans(*, today, now):
         date=today,
         training_plan__screen_listing__isnull=False,
         training_plan__published_at__isnull=False,
-        training_plan__schedule_published_at__isnull=False,
+        schedule_published_at__isnull=False,
         training_plan__start_date__lte=today,
         training_plan__end_date__gte=today,
     )

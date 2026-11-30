@@ -358,7 +358,6 @@ class TrainingPlan(models.Model):
     schedulers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="scheduled_training_plans", verbose_name="排班人员")
     approvers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="approved_training_plans", verbose_name="审批人员")
     task_managers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="managed_training_plans", verbose_name="任务管理员")
-    schedule_published_at = models.DateTimeField("排班发布时间", null=True, blank=True)
     published_at = models.DateTimeField("计划发布时间", null=True, blank=True)
     early_start = models.TimeField("早读开始时间", null=True, blank=True)
     early_end = models.TimeField("早读结束时间", null=True, blank=True)
@@ -452,6 +451,7 @@ class TrainingPlanDutyOrder(TimestampedModel):
 
 
 class TrainingScheduleDay(TimestampedModel):
+    schedule_published_at = models.DateTimeField("排班发布时间", null=True, blank=True)
     training_plan = models.ForeignKey(TrainingPlan, on_delete=models.CASCADE, related_name="schedule_days", verbose_name="训练计划")
     date = models.DateField("日期")
     duty_all = models.BooleanField("全体值班", default=False)

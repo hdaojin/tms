@@ -204,6 +204,9 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
         plan.duty_personnel.add(self.admin)
         plan.published_at = timezone.now()
         plan.save(update_fields=["published_at"])
+        for day in plan.schedule_days.all():
+            day.slots.filter(is_configured=True).update(kind="rest")
+        scheduling.publish_schedule(plan, self.admin)
         export = load_workbook(BytesIO(build_plan_workbook(plan)))
         labels = [export["训练计划"].cell(row, 3).value for row in range(3, export["训练计划"].max_row + 1)]
         self.assertEqual(labels, ["上午", "下午", "上午", "下午"])
@@ -213,7 +216,13 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
         template["训练计划"]["D3"] = "综合"
         output = BytesIO()
         template.save(output)
-        records, _ = preview_import(plan, self.admin, BytesIO(output.getvalue()))
+        draft = self.create_plan(title="待导入训练计划", early_start="", early_end="", evening_start="", evening_end="")
+        draft.responsible_coaches.add(self.admin)
+        draft.duty_personnel.add(self.admin)
+        draft.participants.create(user=plan.participants.get().user)
+        draft.published_at = timezone.now()
+        draft.save(update_fields=["published_at"])
+        records, _ = preview_import(draft, self.admin, BytesIO(output.getvalue()))
         self.assertEqual(records[0]["status"], "错误")
         self.assertIn("未设置", records[0]["message"])
         self.assertEqual(self.client.get(reverse("training:plan_import_template", args=[plan.pk])).status_code, 200)
@@ -247,6 +256,7 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
         slot.coaches.add(scheduler)
         scheduling.publish_schedule(plan, self.admin)
         plan.refresh_from_db()
+        slot.refresh_from_db()
         slot.day.training_plan = plan
         self.assertTrue(scheduling.can_fill(scheduler, slot, create=True))
         self.assertFalse(scheduling.plan_manager(old_manager, plan))

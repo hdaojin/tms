@@ -311,7 +311,7 @@ def swap_schedule(plan, user, first, second, periods, include_duty, reason):
             before = service.day_snapshot(day)
             after = before | {key: service.day_snapshot(other)[key] for key in ("duty_all", "duty_coaches", "note")}
             payload.append({"type": "day", "id": day.pk, "revision": day.revision, "before": before, "after": after})
-    if plan.schedule_published_at or payload_expired(plan, payload):
+    if left.schedule_published_at or right.schedule_published_at or payload_expired(plan, payload):
         return create_change(plan, user, payload, reason)
     apply_payload(plan, payload, user)
     service.audit(plan, user, "快捷交换排班", after={"调整": payload})

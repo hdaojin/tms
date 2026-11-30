@@ -41,14 +41,18 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.client.force_login(self.user)
         self.url = reverse("training:monthly_stats")
 
-    def make_plan(self, title, **kwargs):
+    def make_plan(self, title, *, schedule_published=False, **kwargs):
         defaults = {
             "start_date": self.first, "end_date": self.today + timedelta(days=1),
-            "published_at": timezone.now(), "schedule_published_at": timezone.now(),
+            "published_at": timezone.now(),
         }
-        return TrainingPlan.objects.create(
+        plan = TrainingPlan.objects.create(
             training_cycle=self.cycle_obj, title=title, created_by=self.user, **(defaults | kwargs),
         )
+        if schedule_published:
+            day = plan.schedule_days.create(date=plan.start_date, schedule_published_at=timezone.now())
+            day.slots.create(period="morning", kind=TrainingScheduleSlot.Kind.GENERAL)
+        return plan
 
     def snapshot(self, day, before, after):
         when = timezone.make_aware(datetime.combine(day, datetime.min.time()))
@@ -60,7 +64,9 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
             )
 
     def day(self, date, *coaches, kind=TrainingScheduleSlot.Kind.GENERAL, period=TrainingScheduleSlot.Period.MORNING):
-        schedule, _ = TrainingScheduleDay.objects.get_or_create(training_plan=self.plan, date=date)
+        schedule, _ = TrainingScheduleDay.objects.get_or_create(
+            training_plan=self.plan, date=date, defaults={"schedule_published_at": timezone.now()},
+        )
         slot = schedule.slots.create(period=period, kind=kind)
         slot.coaches.set(coaches)
         return slot
@@ -78,10 +84,10 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
 
     def test_default_current_plan_and_history(self):
         self.grant("view_all_traininglog")
-        recent = self.make_plan("最近开始的计划", start_date=self.second)
-        history = self.make_plan("历史计划", end_date=self.third)
-        self.make_plan("未发布排班", schedule_published_at=None)
-        self.make_plan("未来计划", start_date=self.today + timedelta(days=1))
+        recent = self.make_plan("最近开始的计划", schedule_published=True, start_date=self.second)
+        history = self.make_plan("历史计划", schedule_published=True, end_date=self.third)
+        self.make_plan("未发布排班", schedule_published=False)
+        self.make_plan("未来计划", schedule_published=True, start_date=self.today + timedelta(days=1))
         response = self.client.get(self.url)
         self.assertEqual(response.context["selected_plan"], recent)
         self.assertNotContains(response, "未发布排班")
@@ -109,7 +115,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
     def test_personal_scope_and_forged_plan(self):
         self.log(self.user, self.first)
         self.log(self.coach, self.first)
-        private = self.make_plan("其他人员的计划")
+        private = self.make_plan("其他人员的计划", schedule_published=True)
         response = self.client.get(self.url)
         self.assertContains(response, "张三")
         self.assertNotContains(response, "李四")
@@ -189,7 +195,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
     def test_early_reading_assignments_do_not_supply_historical_competitors(self):
         self.grant("view_all_traininglog")
         legacy = self.make_plan("后补计划")
-        day = legacy.schedule_days.create(date=self.first)
+        day = legacy.schedule_days.create(date=self.first, schedule_published_at=timezone.now())
         for period, person in [("early", self.student), ("morning", self.user)]:
             TrainingCycleMember.objects.create(training_cycle=self.cycle_obj, user=person, role="competitor")
             slot = day.slots.create(period=period, kind="general")
@@ -218,7 +224,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.grant("view_all_traininglog")
         legacy = self.make_plan("历史缺少名单的计划", end_date=self.second)
         legacy.participants.create(user=self.user, was_initial=True)
-        schedule = legacy.schedule_days.create(date=self.first)
+        schedule = legacy.schedule_days.create(date=self.first, schedule_published_at=timezone.now())
         slot = schedule.slots.create(period="morning", kind="general")
         slot.coaches.add(self.coach)
         self.log(self.user, self.first)
@@ -233,7 +239,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.grant("view_all_traininglog")
         TrainingCycleMember.objects.create(training_cycle=self.cycle_obj, user=self.student, role="competitor")
         legacy = self.make_plan("历史缺少名单的计划")
-        slot = legacy.schedule_days.create(date=self.first).slots.create(period="morning", kind="general")
+        slot = legacy.schedule_days.create(date=self.first, schedule_published_at=timezone.now()).slots.create(period="morning", kind="general")
         slot.coaches.add(self.coach, self.student)
         response = self.client.get(self.url, {"plan": legacy.pk})
         self.assertContains(response, "已交 0 份 / 应交待核定")
@@ -249,7 +255,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         legacy = self.make_plan("后补计划")
         legacy.participants.create(user=self.user, was_initial=True)
         for day, kind in [(self.first, "general"), (self.second, "rest"), (self.today, "general")]:
-            legacy.schedule_days.create(date=day).slots.create(period="morning", kind=kind)
+            legacy.schedule_days.create(date=day, schedule_published_at=timezone.now()).slots.create(period="morning", kind=kind)
         url = reverse("training:historical_rosters", args=[legacy.pk])
         self.assertContains(self.client.get(url), "王五（已停用）")
         data = {"start": self.first, "end": self.second, "users": [self.student.pk], "reason": "训练签到表"}
@@ -297,7 +303,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
     def test_historical_roster_rechecks_training_days_after_preview(self):
         self.grant("view_trainingplan", "change_trainingplan")
         legacy = self.make_plan("后补计划")
-        slot = legacy.schedule_days.create(date=self.first).slots.create(period="morning", kind="general")
+        slot = legacy.schedule_days.create(date=self.first, schedule_published_at=timezone.now()).slots.create(period="morning", kind="general")
         url = reverse("training:historical_rosters", args=[legacy.pk])
         preview = self.client.post(url, {
             "start": self.first, "end": self.first, "empty": "on", "reason": "训练签到表",
@@ -313,7 +319,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.day(self.first, self.user, self.coach, period=TrainingScheduleSlot.Period.AFTERNOON)
         overlap = self.make_plan("重叠计划")
         overlap.participants.create(user=self.user, was_initial=True)
-        overlap.schedule_days.create(date=self.first).slots.create(period="morning", kind="general")
+        overlap.schedule_days.create(date=self.first, schedule_published_at=timezone.now()).slots.create(period="morning", kind="general")
         log = self.log(self.user, self.first)
         other_cycle = self.cycle(code="OTHER", start_date=self.first, end_date=self.today)
         TrainingLog.objects.create(training_cycle=other_cycle, author=self.student, training_date=self.first)

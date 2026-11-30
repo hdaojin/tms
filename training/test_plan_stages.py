@@ -46,8 +46,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.assertEqual(list(visible_training_tasks_for(self.student)), [live])
         live.refresh_from_db()
         self.assertTrue(visible_target(self.student, live.executions.get(user=self.student)))
-        self.plan.schedule_published_at = None
-        self.plan.save()
+        self.plan.schedule_days.update(schedule_published_at=None)
         self.assertFalse(visible_training_tasks_for(self.student).exists())
 
     def test_plan_form_mixed_layout_and_no_status_choice(self):
@@ -75,19 +74,21 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.assertFalse(self.plan.schedule_changes.exists())
 
     def test_plan_publication_does_not_publish_schedule_and_dates_stay_fixed(self):
-        self.plan.published_at = self.plan.schedule_published_at = None
+        self.plan.schedule_days.update(schedule_published_at=None)
+        self.plan.published_at = None
         self.plan.save()
         form = TrainingPlanForm(self.values(), instance=self.plan)
         self.assertTrue(form.is_valid(), form.errors)
         plan = scheduling.publish_plan(self.plan, self.admin)
         self.assertIsNotNone(plan.published_at)
-        self.assertIsNone(plan.schedule_published_at)
+        self.assertFalse(plan.schedule_days.filter(schedule_published_at__isnull=False).exists())
         form = TrainingPlanForm(self.values(start_date="2026-01-02"), instance=plan)
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.cleaned_data["start_date"].isoformat(), "2026-01-01")
 
     def test_plan_requires_three_rosters_and_duty_is_cycle_coach(self):
-        self.plan.published_at = self.plan.schedule_published_at = None
+        self.plan.schedule_days.update(schedule_published_at=None)
+        self.plan.published_at = None
         self.plan.save()
         self.plan.duty_personnel.clear()
         form = TrainingPlanForm(self.values(), instance=self.plan)
@@ -115,8 +116,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
             scheduling.check_roster_removal(plan, "duty_personnel", {self.coach.pk})
 
     def test_draft_schedule_blocks_task_filling(self):
-        self.plan.schedule_published_at = None
-        self.plan.save()
+        self.plan.schedule_days.update(schedule_published_at=None)
         self.slot.day.training_plan = self.plan
         with self.assertRaises(PermissionDenied):
             scheduling.save_slot_task(self.slot, self.coach, {"title": "不得提前填写"})
@@ -240,8 +240,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.assertNotContains(response, "不可见草稿")
 
     def test_schedule_publication_rejects_unfilled_days(self):
-        self.plan.schedule_published_at = None
-        self.plan.save()
+        self.plan.schedule_days.update(schedule_published_at=None)
         self.plan.schedule_days.exclude(pk=self.slot.day_id).get().slots.update(kind="pending")
         with self.assertRaises(ValidationError):
             scheduling.publish_schedule(self.plan, self.coach)
@@ -294,7 +293,8 @@ class PlanStagesTests(ProcessFixture, TestCase):
             self.assertFalse(self.plan.schedule_changes.exists())
 
     def test_publish_from_detail_requires_rosters_and_keeps_schedule_unpublished(self):
-        self.plan.published_at = self.plan.schedule_published_at = None
+        self.plan.schedule_days.update(schedule_published_at=None)
+        self.plan.published_at = None
         self.plan.save()
         self.client.force_login(self.admin)
         detail = reverse("training:plan_detail", args=[self.plan.pk])
@@ -309,7 +309,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.assertRedirects(self.client.post(publish), detail)
         self.plan.refresh_from_db()
         self.assertIsNotNone(self.plan.published_at)
-        self.assertIsNone(self.plan.schedule_published_at)
+        self.assertFalse(self.plan.schedule_days.filter(schedule_published_at__isnull=False).exists())
         self.assertContains(self.client.get(detail), "撤回计划")
 
     def test_designated_ordinary_approver_can_review_expired_task(self):

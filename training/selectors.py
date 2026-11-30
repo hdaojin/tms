@@ -16,9 +16,13 @@ CLOSED_LOG_PLAN_STATUSES = (TrainingPlan.Status.COMPLETED, TrainingPlan.Status.A
 
 
 def log_reporting_plans(today):
-    return TrainingPlan.objects.filter(
-        published_at__isnull=False, schedule_published_at__isnull=False, start_date__lte=today,
-    )
+    from .scheduling import ACTIVE_KINDS
+
+    training_days = TrainingScheduleSlot.objects.filter(
+        day__training_plan_id=OuterRef("pk"), day__date__lte=today,
+        day__schedule_published_at__isnull=False, kind__in=ACTIVE_KINDS, is_configured=True,
+    ).exclude(period=TrainingScheduleSlot.Period.EARLY)
+    return TrainingPlan.objects.filter(Exists(training_days), published_at__isnull=False, start_date__lte=today)
 
 
 def ongoing_log_plans(today):
@@ -41,7 +45,8 @@ def _log_plan_participation(user, plans):
 
     participant = plans.filter(pk=OuterRef("pk"), participants__user=user)
     coach = TrainingScheduleSlot.objects.filter(
-        day__training_plan_id=OuterRef("pk"), coaches=user, is_configured=True, kind__in=ACTIVE_KINDS,
+        day__training_plan_id=OuterRef("pk"), day__schedule_published_at__isnull=False,
+        coaches=user, is_configured=True, kind__in=ACTIVE_KINDS,
     ).exclude(period=TrainingScheduleSlot.Period.EARLY)
     return Exists(participant) | Exists(coach)
 
@@ -139,7 +144,8 @@ def training_log_stat_slots(plan, start, end):
     from .scheduling import ACTIVE_KINDS
 
     return TrainingScheduleSlot.objects.filter(
-        day__training_plan=plan, day__date__range=(start, end), kind__in=ACTIVE_KINDS, is_configured=True,
+        day__training_plan=plan, day__date__range=(start, end), day__schedule_published_at__isnull=False,
+        kind__in=ACTIVE_KINDS, is_configured=True,
     ).exclude(period=TrainingScheduleSlot.Period.EARLY)
 
 
@@ -271,7 +277,7 @@ def visible_training_tasks_for(user, queryset=None):
     active_assignment = TaskExecution.objects.filter(training_task_id=OuterRef("pk"), user=user, revoked_at__isnull=True).exclude(status="cancelled")
     queryset = queryset.annotate(_assigned_to_viewer=Exists(active_assignment))
     scheduled = Q(schedule_slot__isnull=False, training_plan__in=visible_plans(user)) & (
-        Q(status="published", _assigned_to_viewer=True, training_plan__published_at__isnull=False, training_plan__schedule_published_at__isnull=False) | Q(schedule_slot__coaches=user)
+        Q(status="published", _assigned_to_viewer=True, training_plan__published_at__isnull=False, schedule_slot__day__schedule_published_at__isnull=False) | Q(schedule_slot__coaches=user)
         | Q(training_plan__schedulers=user) | Q(training_plan__approvers=user)
         | Q(training_plan__created_by=user)
     )
@@ -309,7 +315,7 @@ def visible_task_executions_for(user, queryset=None):
         return queryset
     return queryset.filter(
         Q(user=user, training_task__schedule_slot__isnull=True)
-        | (Q(user=user, training_task__status="published", revoked_at__isnull=True, training_task__training_plan__published_at__isnull=False, training_task__training_plan__schedule_published_at__isnull=False) & ~Q(status="cancelled"))
+        | (Q(user=user, training_task__status="published", revoked_at__isnull=True, training_task__training_plan__published_at__isnull=False, training_task__schedule_slot__day__schedule_published_at__isnull=False) & ~Q(status="cancelled"))
         | Q(training_task__coach_links__user=user)
     ).distinct()
 

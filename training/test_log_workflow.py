@@ -122,10 +122,12 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def publish_log_plan(self):
         self.enterContext(patch("django.utils.timezone.localdate", return_value=date(2026, 3, 3)))
-        TrainingPlan.objects.create(
+        plan = TrainingPlan.objects.create(
             training_cycle=self.period, title="三月计划", start_date=date(2026, 3, 1), end_date=date(2026, 3, 31),
-            created_by=self.user, published_at=timezone.now(), schedule_published_at=timezone.now(),
+            created_by=self.user, published_at=timezone.now(),
         )
+        day = plan.schedule_days.create(date=date(2026, 3, 2), schedule_published_at=timezone.now())
+        day.slots.create(period="morning", kind="general")
 
     def active_cycle(self, code="C1", **kwargs):
         cycle = self.cycle(code, **kwargs)

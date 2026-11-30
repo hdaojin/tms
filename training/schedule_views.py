@@ -65,7 +65,6 @@ def render(request, template, context=None, *, page_title=None, breadcrumb_paren
         "training/workbook_import.html": "导入训练计划",
         "training/plan_clear.html": "清空训练计划",
         "training/plan_delete.html": "删除训练计划",
-        "training/plan_publish.html": "统一发布全部任务",
     }.get(template, "训练计划")
     parents = breadcrumb_parents
     if parents is None:
@@ -153,6 +152,8 @@ class PlanDetailView(TrainingPlanDetailView):
             context["plan_actions"] = plan_actions(self.object, self.request.user, query.urlencode())
         if fragment == "actions":
             return context
+        context["published_schedule_days"] = self.object.schedule_days.filter(schedule_published_at__isnull=False).count()
+        context["schedule_day_count"] = (self.object.end_date - self.object.start_date).days + 1
         context = plan_context(self, context)
         from .entry_operations import withdrawal_state
         from .plan_actions import _reason
@@ -250,16 +251,6 @@ def initialize(request, pk):
     return _error(request, plan, ValidationError("日期框架在创建计划时自动生成；旧计划请管理员按升级说明预览并显式补录。"))
 
 
-@require_POST
-def publish(request, pk):
-    plan = get_plan(request.user, pk)
-    try:
-        service.publish_schedule(plan, request.user)
-    except ValidationError as exc:
-        return _error(request, plan, exc)
-    return _success(request, plan, "排班已发布，已发布任务将在计划发布后对选手可见。")
-
-
 @require_http_methods(["GET", "POST"])
 def schedule_bulk(request, pk):
     raise PermissionDenied("本版本暂不开放批量排班。")
@@ -271,7 +262,7 @@ def schedule_bulk(request, pk):
     if request.method == "GET" and request.GET.get("operation") == "edit":
         return edit_schedule(request, pk)
     try:
-        if plan.schedule_published_at:
+        if plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
             raise ValidationError("定稿后不能清空排班。")
         if request.method == "POST":
             data = signing.loads(request.POST.get("token", ""), salt="training.clear", max_age=600)
@@ -436,7 +427,10 @@ def edit_schedule(request, pk):
                     return response
                 return row_updates(request, response, plan, [slot.pk for slot in slots], [day.pk for day in days])
             return _success(request, plan, "调整申请已提交，批准前原安排保持不变。" if submitted else "排班已保存。")
-    entry_filled = [service.was_filled(obj) for obj in [*editable_days, *slots]] if plan.schedule_published_at else []
+    entry_filled = [
+        bool(day.schedule_published_at) and service.was_filled(obj)
+        for obj, day in [(day, day) for day in editable_days] + [(slot, slot.day) for slot in slots]
+    ]
     return render(
         request,
         "training/schedule_edit.html",
@@ -837,8 +831,8 @@ def export_plan(request, pk):
     plan = get_plan(request.user, pk)
     if not request.user.has_perm("training.view_trainingtask"):
         raise PermissionDenied
-    if not plan.schedule_published_at:
-        return _error(request, plan, ValidationError("排班发布后才能导出正式计划。"))
+    if not plan.published_at or not plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
+        return _error(request, plan, ValidationError("至少发布一天排班后才能导出正式计划。"))
     from .schedule_export import build_plan_workbook
     from django.utils.http import content_disposition_header
 

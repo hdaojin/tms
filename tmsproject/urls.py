@@ -23,6 +23,7 @@ from django.contrib.auth.decorators import login_not_required  # type: ignore
 from django.views.generic import TemplateView
 # from django.contrib.flatpages import views as flatpage_views
 
+from accounts.views import account_home
 from core.home.views import HomeView
 from notes.views import note_asset_view
 
@@ -60,6 +61,7 @@ urlpatterns = [
     path("worldskills-forum/", include("worldskills_forum.urls", namespace="worldskills_forum")),
     path("feedback/", include("feedback.urls", namespace="feedback")),
     path("notes-files/<str:repo>/<path:asset_path>", note_asset_view, name="note_asset"),
+    path("home/", account_home, name="dashboard"),
     path("", login_not_required(HomeView.as_view()), name="home"),
 ]
 

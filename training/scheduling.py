@@ -117,7 +117,7 @@ def staff(user, plan):
 
 def can_fill(user, slot, *, create=False, skills_only=False):
     plan = slot.day.training_plan
-    if not plan.published_at or not plan.schedule_published_at or not slot_complete(slot) or slot.kind not in ACTIVE_KINDS:
+    if not plan.published_at or not slot.day.schedule_published_at or not slot_complete(slot) or slot.kind not in ACTIVE_KINDS:
         return False
     permission = "training.add_trainingtask" if create else "training.change_trainingtask"
     if not user.has_perm(permission):
@@ -241,7 +241,7 @@ def require_rosters(plan):
 @transaction.atomic
 def initialize_schedule(plan):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
-    if plan.schedule_published_at:
+    if plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         return
     # 兼容显式初始化旧调用；正常新建表单始终提交计划自己的八个时间字段。
     if not any(getattr(plan, name) for name in TrainingPlan.TIME_FIELDS):
@@ -308,7 +308,7 @@ def plan_snapshot(plan):
 def check_plan_structure_edit(plan, start_date, end_date, *, changed_periods=()):
     from .plan_clear import has_schedule_content
 
-    if plan.published_at or plan.schedule_published_at:
+    if plan.published_at or plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         raise ValidationError("请先撤回计划发布，再修改日期范围或每日时段。")
     if plan.tasks.exclude(status="cancelled").exists() or has_schedule_content(plan):
         raise ValidationError("请先清空任务和排班，再修改日期范围或每日时段。")
@@ -394,9 +394,7 @@ def save_plan_definition(form, user):
         previous = TrainingPlan.objects.select_for_update().get(pk=form.instance.pk)
         if not plan_manager(user, previous):
             raise PermissionDenied
-        if (previous.published_at, previous.schedule_published_at) != (
-            form.instance.published_at, form.instance.schedule_published_at
-        ):
+        if previous.published_at != form.instance.published_at:
             raise ValidationError("计划发布状态已经变化，请刷新后重新提交。")
         form.clean()
         if form.errors:
@@ -537,7 +535,7 @@ def _apply_changes(plan, payload, actor=None, *, approved=False, draft_import=Fa
             if not approved and day_snapshot(obj) != values and any(slot.is_locked for slot in obj.slots.filter(is_configured=True)):
                 if any(day_snapshot(obj)[field] != values[field] for field in ("date", "duty_all", "duty_coaches")):
                     raise ValidationError("当日已有锁定时段，不能修改日期或值班人员。")
-            if plan.schedule_published_at and values["duty_all"]:
+            if obj.schedule_published_at and values["duty_all"]:
                 if not change["before"]["duty_all"] or values["duty_coaches"] != change["before"]["duty_coaches"]:
                     values["duty_coaches"] = sorted(duty_ids(plan))
             previous_people = change["before"]["duty_coaches"] if obj.date.isoformat() == values["date"] else ()
@@ -552,7 +550,7 @@ def _apply_changes(plan, payload, actor=None, *, approved=False, draft_import=Fa
                 raise ValidationError("该时段未设置，不能安排训练。")
             if obj.is_locked and not approved:
                 raise ValidationError("时段已锁定，不能调整排班。")
-            if plan.schedule_published_at and values["coaches_all"]:
+            if obj.day.schedule_published_at and values["coaches_all"]:
                 if not change["before"]["coaches_all"] or values["coaches"] != change["before"]["coaches"]:
                     values["coaches"] = sorted(coach_ids(plan))
             validate_slot(
@@ -681,15 +679,19 @@ def save_schedule(plan, user, payload, reason="", *, consultation_confirmed=Fals
     if not payload:
         raise ValidationError("没有需要保存的调整。")
     initial = True
+    needs_approval = False
     for item in payload:
         model = TrainingScheduleDay if item["type"] == "day" else TrainingScheduleSlot
         scope = {"training_plan": plan} if item["type"] == "day" else {"day__training_plan": plan}
         obj = model.objects.select_for_update().filter(pk=item["id"], **scope).first()
         if obj is None:
             raise PermissionDenied
-        initial = initial and not was_filled(obj)
+        filled = was_filled(obj)
+        day = obj if item["type"] == "day" else obj.day
+        initial = initial and not filled
+        needs_approval = needs_approval or (filled and bool(day.schedule_published_at))
         item["after"]["has_been_filled"] = True
-    if plan.schedule_published_at and not initial and not privileged(user):
+    if needs_approval and not privileged(user):
         if not reason.strip():
             raise ValidationError("修改已填写的排班或日级信息时，请填写调整原因。")
         from .change_workflow import create_change
@@ -699,51 +701,60 @@ def save_schedule(plan, user, payload, reason="", *, consultation_confirmed=Fals
     audit(plan, user, "首次填写排班" if initial else "保存排班", after={"调整": payload}, reason=reason)
 
 
+def validate_schedule_day(plan, day, slots, *, all_duty):
+    if day.schedule_published_at:
+        raise ValidationError("当天排班已发布。")
+    if not plan.start_date <= day.date <= plan.end_date or {slot.period for slot in slots} != set(TrainingScheduleSlot.Period.values):
+        raise ValidationError("当天时段框架不完整。")
+    active_slots = [slot for slot in slots if slot.is_configured]
+    day_values = day_snapshot(day)
+    day_ended = day.date < timezone.localdate() and all(slot.is_locked for slot in active_slots)
+    validate_day(plan, day_values, previous_people=day_values["duty_coaches"] if day_ended else ())
+    duty_optional = bool(active_slots) and all(slot.kind in {"rest", "unused"} for slot in active_slots)
+    if not duty_optional and not (day.duty_all and all_duty or day_values["duty_coaches"]):
+        raise ValidationError(f"{day.date} 尚未安排值班人员。")
+    for slot in active_slots:
+        values = slot_snapshot(slot)
+        validate_slot(plan, values, publishing=True, previous_people=values["coaches"] if slot.is_locked else ())
+
+
 @transaction.atomic
-def publish_schedule(plan, user):
+def publish_schedule(plan, user, *, day_ids=None):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
     if not can_schedule(user, plan):
         raise PermissionDenied
     if not plan.published_at:
         raise ValidationError("请先发布计划，再发布排班。")
-    if plan.schedule_published_at:
-        raise ValidationError("排班已经发布。")
-    expected = (plan.end_date - plan.start_date).days + 1
-    if plan.schedule_days.count() != expected:
-        raise ValidationError("日期框架不完整，请先初始化排班。")
     require_rosters(plan)
+    days = plan.schedule_days.select_for_update()
+    if day_ids is not None:
+        days = days.filter(pk__in=day_ids)
+    days = list(days)
+    if not days or (day_ids is not None and len(days) != len(day_ids)):
+        raise ValidationError("没有可发布的排班日期，或目标日期已变化。")
+    if day_ids is None and len(days) != (plan.end_date - plan.start_date).days + 1:
+        raise ValidationError("日期框架不完整，请先初始化排班。")
     all_coaches = coach_ids(plan)
     all_duty = duty_ids(plan)
-    for day in plan.schedule_days.select_for_update():
-        day_values = day_snapshot(day)
-        active_slots = [slot for slot in day.slots.all() if slot.is_configured]
-        day_ended = day.date < timezone.localdate() and all(slot.is_locked for slot in active_slots)
-        validate_day(plan, day_values, previous_people=day_values["duty_coaches"] if day_ended else ())
-        duty_optional = bool(active_slots) and all(slot.kind in {"rest", "unused"} for slot in active_slots)
-        if not duty_optional and not (day.duty_all and all_duty or day.duty_coaches.exists()):
-            raise ValidationError(f"{day.date} 尚未安排值班人员。")
-        if day.slots.count() != 4:
-            raise ValidationError("时段框架不完整。")
-        if day.duty_all and not day_values["duty_coaches"]:
+    published_at = timezone.now()
+    dates = []
+    for day in days:
+        slots = list(day.slots.select_for_update().prefetch_related("coaches", "domains"))
+        validate_schedule_day(plan, day, slots, all_duty=all_duty)
+        if day.duty_all and not day.duty_coaches.exists():
             day.duty_coaches.set(all_duty)
-        for slot in day.slots.all():
-            values = slot_snapshot(slot)
-            if slot.is_configured:
-                validate_slot(
-                    plan, values, publishing=True,
-                    previous_people=values["coaches"] if slot.is_locked else (),
-                )
-            if slot.coaches_all and not values["coaches"]:
+        for slot in slots:
+            if slot.coaches_all and not slot.coaches.all():
                 slot.coaches.set(all_coaches)
             for task in slot.tasks.exclude(status="cancelled"):
                 _sync_task(task, slot, approved=True)
             slot.revision += 1
             slot.save(update_fields=["revision", "updated_at"])
+        day.schedule_published_at = published_at
         day.revision += 1
-        day.save(update_fields=["revision", "updated_at"])
-    plan.schedule_published_at = timezone.now()
-    plan.save(update_fields=["schedule_published_at", "updated_at"])
-    audit(plan, user, "发布排班")
+        day.save(update_fields=["schedule_published_at", "revision", "updated_at"])
+        dates.append(day.date.isoformat())
+    audit(plan, user, "发布排班", after={"日期": dates})
 
 
 def review_change(change, user, *, approve, note="", stage=None):
@@ -812,7 +823,7 @@ def save_slot_task(slot, user, values, *, task=None, _importing=False, publish=F
     plan = TrainingPlan.objects.select_for_update().get(pk=slot.day.training_plan_id)
     slot = TrainingScheduleSlot.objects.select_for_update().select_related("day__training_plan").get(pk=slot.pk)
     import_allowed = (
-        _importing and task is None and not publish and plan.published_at and not plan.schedule_published_at
+        _importing and task is None and not publish and plan.published_at and not slot.day.schedule_published_at
         and can_schedule(user, plan) and user.has_perm("training.add_trainingtask")
     )
     if not can_fill(user, slot, create=task is None) and not import_allowed:
@@ -972,7 +983,7 @@ def assign_competitors(task, user, *, selected=None, _publishing=False, reason="
     from .models import TrainingAssignmentCoach
     plan = TrainingPlan.objects.select_for_update().get(pk=task.training_plan_id)
     task = TrainingTask.objects.select_for_update(of=("self",)).select_related("schedule_slot__day__training_plan").get(pk=task.pk)
-    import_allowed = _importing and bool(plan.published_at and plan.schedule_published_at) and can_schedule(user, plan) and not task.schedule_slot.is_locked and (privileged(user) or any(coach.pk == user.pk for coach in task.schedule_slot.coaches.all()) or task.schedule_slot.coaches_all)
+    import_allowed = _importing and task.schedule_slot_id and bool(plan.published_at and task.schedule_slot.day.schedule_published_at) and can_schedule(user, plan) and not task.schedule_slot.is_locked and (privileged(user) or any(coach.pk == user.pk for coach in task.schedule_slot.coaches.all()) or task.schedule_slot.coaches_all)
     if not task.schedule_slot_id or (not can_fill(user, task.schedule_slot) and not import_allowed):
         raise PermissionDenied
     _approved = _approved or privileged(user)

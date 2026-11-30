@@ -1,3 +1,4 @@
+import re
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -490,7 +491,7 @@ class MobileNavigationTemplateTests(TestCase):
         cache.clear()
         super().tearDown()
 
-    def test_render_mobile_navigation_shows_current_section_and_permitted_nested_items(self):
+    def test_render_mobile_navigation_marks_current_item_and_shows_permitted_nested_items(self):
         user = User.objects.create_user(username="mobile-nav-user", password="testpass123")
         sync_user_permission_assignments(user, ["training.competitor"])
 
@@ -500,10 +501,9 @@ class MobileNavigationTemplateTests(TestCase):
 
         html = Template("{% load menu_tags %}{% render_mobile_navigation %}").render(Context({"request": request}))
 
-        self.assertIn("当前位于“训练”", html)
         self.assertIn("训练日志", html)
         self.assertNotIn("新增训练日志", html)
-        self.assertIn(reverse("training:log_list"), html)
+        self.assertIn(f'href="{reverse("training:log_list")}" class="menu-active"', html)
 
     def test_render_mobile_navigation_hides_notice_create_without_permission(self):
         user = User.objects.create_user(username="notice-nav-user", password="testpass123")
@@ -536,7 +536,7 @@ class MobileNavigationTemplateTests(TestCase):
 
         html = self._render_menu_tag(
             "{% load menu_tags %}{% render_mobile_navigation %}",
-            reverse("accounts:home"),
+            reverse("dashboard"),
             user,
         )
 
@@ -583,7 +583,7 @@ class MobileNavigationTemplateTests(TestCase):
 
         html = self._render_menu_tag(
             "{% load menu_tags %}{% render_mobile_navigation %}",
-            reverse("accounts:home"),
+            reverse("dashboard"),
             user,
         )
 
@@ -604,7 +604,7 @@ class MobileNavigationTemplateTests(TestCase):
         user = User.objects.create_user(username="cycle-create-nav", password="testpass123")
         user = self._grant_permissions(user, "training.view_trainingcycle", "training.add_trainingcycle")
         html = self._render_menu_tag(
-            "{% load menu_tags %}{% render_mobile_navigation %}", reverse("accounts:home"), user,
+            "{% load menu_tags %}{% render_mobile_navigation %}", reverse("dashboard"), user,
         )
         self.assertIn(reverse("training:cycle_list"), html)
         self.assertNotIn(reverse("training:cycle_create"), html)
@@ -642,7 +642,7 @@ class MobileNavigationTemplateTests(TestCase):
                 self.assertTrue(children[0].active)
                 self.assertEqual(navigation.resolve_current_section(request), "assessments")
 
-    def test_render_sections_cards_keeps_dashboard_members_unchanged(self):
+    def test_dashboard_cards_follow_sidebar_order_and_include_english_learning(self):
         user = User.objects.create_user(username="dashboard-nav-user", password="testpass123")
         user = self._grant_permissions(
             user,
@@ -653,20 +653,50 @@ class MobileNavigationTemplateTests(TestCase):
             "standards.view_skillproject",
             "notes.view_noterepo",
             "behaviors.view_conductrecord",
+            "glossary.view_glossaryentry",
+            "worldskills_forum.view_forumpost",
+            "feedback.view_feedback",
         )
 
         html = self._render_menu_tag(
             "{% load menu_tags %}{% render_sections_cards %}",
-            reverse("accounts:home"),
+            reverse("dashboard"),
             user,
         )
 
-        for label in ["通知", "会议", "训练", "竞赛与考核", "标准", "资料", "奖惩"]:
-            self.assertIn(label, html)
-        for hidden_label in ["账户", "关于"]:
-            self.assertNotIn(hidden_label, html)
+        self.assertEqual(
+            re.findall(r"<h2[^>]*>([^<]+)</h2>", html),
+            ["通知", "标准", "训练", "竞赛与考核", "资料", "英语学习", "世赛论坛", "会议", "奖惩", "反馈"],
+        )
+        self.assertIn(f'href="{reverse("glossary:browse")}"', html)
 
-    def test_mobile_navigation_marks_reorganized_business_sections_active(self):
+    def test_sidebar_orders_business_groups_and_merges_glossary_entries(self):
+        request = self.factory.get(reverse("glossary:glossary_list"))
+        request.user = User.objects.create_superuser(username="sidebar-order-admin")
+        request.resolver_match = resolve(request.path)
+
+        items = navigation.get_sidebar_items(request)
+        self.assertEqual(
+            [item.label for item in items],
+            [
+                "首页", "通知公告", "标准体系", "训练管理", "竞赛与考核", "教学笔记", "英语学习",
+                "世赛论坛", "会议记录", "奖惩", "个人中心", "系统管理", "意见反馈", "关于本站",
+            ],
+        )
+        english = next(item for item in items if item.key == "glossary_group")
+        self.assertTrue(english.expanded)
+        self.assertEqual(
+            [item.label for item in english.children],
+            ["词条浏览", "开始学习", "我的统计", "词条提案", "词库管理", "导入记录", "全部学习统计"],
+        )
+        self.assertEqual([item.label for item in english.children if item.active], ["词库管理"])
+
+        request = self.factory.get(reverse("glossary:browse"))
+        request.user = self._grant_permissions(User.objects.create_user("sidebar-learner"), "glossary.view_glossaryentry")
+        english = next(item for item in navigation.get_sidebar_items(request) if item.key == "glossary_group")
+        self.assertEqual([item.label for item in english.children], ["词条浏览"])
+
+    def test_mobile_navigation_marks_business_entries_active(self):
         user = User.objects.create_user(username="business-section-user", password="testpass123")
         user = self._grant_permissions(
             user,
@@ -677,22 +707,46 @@ class MobileNavigationTemplateTests(TestCase):
             "scoring.view_scoringscheme",
         )
 
-        expected_sections = [
-            (reverse("standards:project_list"), "标准"),
-            (reverse("evidence:evidence_list"), "竞赛与考核"),
-            (reverse("notes:repo_list"), "资料"),
-            (reverse("assessments:assessment_list"), "竞赛与考核"),
-            (reverse("scoring:scheme_list"), "竞赛与考核"),
+        expected_entries = [
+            ("standards:project_list", "standards:project_list"),
+            ("evidence:evidence_list", "assessments:assessment_list"),
+            ("notes:repo_list", "notes:repo_list"),
+            ("assessments:assessment_list", "assessments:assessment_list"),
+            ("scoring:scheme_list", "assessments:assessment_list"),
         ]
-        for path, label in expected_sections:
-            with self.subTest(path=path, label=label):
+        for page, entry in expected_entries:
+            with self.subTest(page=page):
                 html = self._render_menu_tag(
                     "{% load menu_tags %}{% render_mobile_navigation %}",
-                    path,
+                    reverse(page),
                     user,
                 )
 
-                self.assertIn(f"当前位于“{label}”", html)
+                self.assertIn(f'href="{reverse(entry)}" class="menu-active"', html)
+
+    def test_desktop_and_mobile_share_one_menu_with_global_active_matching(self):
+        user = User.objects.create_superuser(username="global-menu-admin")
+        path = reverse("training:log_settings")
+        desktop = self._render_menu_tag("{% load menu_tags %}{% render_sidebar_navigation %}", path, user)
+        mobile = self._render_menu_tag("{% load menu_tags %}{% render_mobile_navigation %}", path, user)
+
+        self.assertEqual(desktop.strip(), mobile.strip())
+        self.assertEqual(desktop.count("<details open>"), 1)
+        self.assertEqual(desktop.count('aria-current="page"'), 1)
+        self.assertIn(f'href="{path}" class="menu-active" aria-current="page"', desktop)
+        for url_name in ["training:log_list", "worldskills_forum:feed", "feedback:create", "admin:index"]:
+            with self.subTest(url_name=url_name):
+                self.assertEqual(desktop.count(f'href="{reverse(url_name)}"'), 1)
+
+    def test_unmatched_page_leaves_all_sidebar_groups_collapsed(self):
+        request = self.factory.get("/unmatched/")
+        request.user = User.objects.create_user(username="sidebar-unmatched")
+        html = Template("{% load menu_tags %}{% render_sidebar_navigation %}").render(Context({"request": request}))
+
+        self.assertIn("个人中心", html)
+        self.assertNotIn("系统管理", html)
+        self.assertNotIn("<details open>", html)
+        self.assertNotIn('aria-current="page"', html)
 
     def test_standard_tree_entry_is_active_on_project_detail(self):
         user = User.objects.create_user(username="standards-nav-user", password="testpass123")
@@ -712,7 +766,7 @@ class MobileNavigationTemplateTests(TestCase):
         user = User.objects.create_user(username="mobile-nav-header", password="testpass123")
         self.client.force_login(user)
 
-        response = self.client.get(reverse("accounts:home"))
+        response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "data-mobile-nav-trigger")
@@ -722,7 +776,7 @@ class MobileNavigationTemplateTests(TestCase):
         user = User.objects.create_user(username="mobile-nav-overflow", password="testpass123")
         self.client.force_login(user)
 
-        response = self.client.get(reverse("accounts:home"))
+        response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(
@@ -738,7 +792,7 @@ class MobileNavigationTemplateTests(TestCase):
         user = User.objects.create_user(username="logout-hit-area", password="testpass123")
         self.client.force_login(user)
 
-        response = self.client.get(reverse("accounts:home"))
+        response = self.client.get(reverse("dashboard"))
         html = response.content.decode()
 
         self.assertEqual(response.status_code, 200)
@@ -806,17 +860,15 @@ class PublicShellNavigationTests(TestCase):
                 codename__in=["view_assessment", "view_skillproject", "view_trainingcycle", "view_conductrecord"],
             )
         )
-        request = self.factory.get(reverse("accounts:home"))
+        request = self.factory.get(reverse("dashboard"))
         request.user = user
         request.resolver_match = resolve(request.path)
 
         html = Template("{% load menu_tags %}{% render_sections_nav %}").render(Context({"request": request}))
 
-        for label in ["首页", "竞赛与考核", "标准", "训练", "奖惩", "关于"]:
-            self.assertIn(label, html)
-        for hidden_label in ["通知", "会议", "资料"]:
-            self.assertNotIn(hidden_label, html)
-        self.assertNotIn("新架构", html)
+        self.assertEqual(re.findall(r"<a [^>]+>\s*([^<]+?)\s*</a>", html), ["首页", "标准", "训练", "竞赛", "关于"])
+        self.assertIn(f'href="{reverse("assessments:assessment_list")}"', html)
+        self.assertIn(f'href="{reverse("home")}" class="menu-active"', html)
         self.assertNotIn("icon-[", html)
         self.assertIn("menu menu-horizontal gap-1 font-semibold", html)
 
@@ -838,7 +890,7 @@ class PublicShellNavigationTests(TestCase):
         request.user = user
         request.resolver_match = resolve(request.path)
 
-        html = Template("{% load menu_tags %}{% render_section_menu_auto %}").render(Context({"request": request}))
+        html = Template("{% load menu_tags %}{% render_sidebar_navigation %}").render(Context({"request": request}))
 
         self.assertIn("<details open>", html)
         self.assertIn("训练日志", html)

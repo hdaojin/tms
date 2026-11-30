@@ -9,7 +9,7 @@
         <ul>
           {% if item.has_own_url and item.resolved_url and item.resolved_url != "#" %}
             <li>
-              <a href="{{ item.resolved_url }}" class="{% if item.active %}menu-active{% endif %}"{% if item.external %} target="_blank" rel="noopener noreferrer"{% endif %}>
+              <a href="{{ item.resolved_url }}"{% if item.active %} class="menu-active" aria-current="page"{% endif %}{% if item.external %} target="_blank" rel="noopener noreferrer"{% endif %}>
                 <span>概览</span>
               </a>
             </li>
@@ -18,7 +18,7 @@
         </ul>
       </details>
     {% else %}
-      <a href="{{ item.resolved_url }}" class="{% if item.active %}menu-active{% endif %}"{% if item.external %} target="_blank" rel="noopener noreferrer"{% endif %}>
+      <a href="{{ item.resolved_url }}"{% if item.active %} class="menu-active" aria-current="page"{% endif %}{% if item.external %} target="_blank" rel="noopener noreferrer"{% endif %}>
         {% if item.icon_class %}<span class="{{ item.icon_class }}"></span>{% endif %}
         <span>{{ item.label }}</span>
       </a>

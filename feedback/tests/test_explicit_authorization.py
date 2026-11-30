@@ -51,7 +51,7 @@ class ExplicitFeedbackAuthorizationTests(FeedbackTestCase):
             )
         with self.assertRaises(PermissionDenied):
             add_feedback_reply(feedback=self.feedback, content="forged", actor=self.unassigned)
-        home = self.client.get(reverse("accounts:home"))
+        home = self.client.get(reverse("dashboard"))
         self.assertEqual(home.status_code, 200)
         self.assertNotContains(home, reverse("feedback:list"))
         self.assertNotContains(home, reverse("feedback:create"))

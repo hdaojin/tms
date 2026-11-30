@@ -122,10 +122,10 @@ def entry_context(view, day_table, *, matching_only=False):
                 )
                 or "—"
             )
-            if internal or plan.schedule_published_at
+            if internal or day.schedule_published_at
             else "—"
         )
-        day.visible_note = day.note if internal or plan.schedule_published_at else ""
+        day.visible_note = day.note if internal or day.schedule_published_at else ""
         week_start = day.date - timedelta(days=day.date.weekday())
         day.week_start = week_start.isoformat()
         day.week_current = week_start == current_week_start
@@ -135,7 +135,7 @@ def entry_context(view, day_table, *, matching_only=False):
             slot.editor_suffix = suffix
             coach_ids = {person.pk for person in slot.coaches.all()}
             slot.content_visible = (
-                internal or user.pk in coach_ids or bool(plan.schedule_published_at and slot.visible_tasks)
+                internal or bool(day.schedule_published_at and (user.pk in coach_ids or slot.visible_tasks))
             )
             slot.domain_label = (
                 slot.get_kind_display() if slot.kind in scheduling.SPECIAL_DOMAIN_BY_KIND else "—"

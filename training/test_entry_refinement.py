@@ -123,8 +123,7 @@ class EntryRefinementTests(TrainingFixtureMixin, TestCase):
             self.assertTrue(self.day.has_been_filled)
             self.assertFalse(self.plan.schedule_changes.exists())
             self.assertIsNone(self.save_day(note="草稿再次修改"))
-            self.plan.schedule_published_at = timezone.now()
-            self.plan.save(update_fields=["schedule_published_at", "updated_at"])
+            self.plan.schedule_days.update(schedule_published_at=timezone.now())
             with self.assertRaisesMessage(ValidationError, "调整原因"):
                 self.save_day(note="第二次", user=self.coach)
             change = self.save_day(note="第二次", reason="补正", user=self.coach)
@@ -224,7 +223,7 @@ class EntryRefinementTests(TrainingFixtureMixin, TestCase):
             self.save_slot(slot=slot, kind="rest")
         service.publish_schedule(self.plan, self.admin)
         self.plan.refresh_from_db()
-        self.assertIsNotNone(self.plan.schedule_published_at)
+        self.assertFalse(self.plan.schedule_days.filter(schedule_published_at__isnull=True).exists())
 
     def editor_data(self, response):
         data = {"days": self.day.pk, "action": "save"}

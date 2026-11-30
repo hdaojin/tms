@@ -7,7 +7,8 @@ from datetime import timedelta
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
+from django.utils import timezone
 
 from . import scheduling as service
 from .models import TaskExecution, TrainingBoardPlan, TrainingPlan, TrainingScheduleSlot, TrainingTask
@@ -39,9 +40,17 @@ def has_execution_facts(tasks):
     return execution_facts(tasks).exists()
 
 
-def fingerprint(plan, slot_ids, day_ids, *, legacy=False):
+def fingerprint(plan, slot_ids, day_ids, *, version=3, task_ids=None):
+    publication = [str(plan.published_at), plan.status]
+    if version < 3:
+        # 旧待审申请的签名仍可在发布状态未变化时复核。
+        stamps = list(plan.schedule_days.order_by().values_list("schedule_published_at", flat=True).distinct()[:2])
+        if len(stamps) > 1:
+            raise ValidationError("排班发布状态已经变化，请重新预览。")
+        publication.insert(1, str(stamps[0] if stamps else None))
     slots = (
         TrainingScheduleSlot.objects.filter(pk__in=slot_ids, day__training_plan=plan)
+        .select_related("day")
         .prefetch_related("coaches", "domains")
         .order_by("pk")
     )
@@ -51,18 +60,21 @@ def fingerprint(plan, slot_ids, day_ids, *, legacy=False):
         .prefetch_related("skill_links", "selected_competitors")
         .order_by("pk")
     )
+    if task_ids is not None:
+        tasks = tasks.filter(pk__in=task_ids)
     task_rows = []
     for task in tasks:
         snapshot = service.task_snapshot(task)
-        if legacy:
+        if version == 1:
             snapshot.pop("subtasks")
         task_rows.append((task.pk, str(task.updated_at), snapshot))
     data = {
-        "publication": [str(plan.published_at), str(plan.schedule_published_at), plan.status],
+        "publication": publication,
         "slots": [
             (
                 slot.pk,
                 slot.revision,
+                *((str(slot.day.schedule_published_at),) if version >= 3 else ()),
                 slot.is_configured,
                 str(slot.starts_at),
                 str(slot.ends_at),
@@ -70,7 +82,14 @@ def fingerprint(plan, slot_ids, day_ids, *, legacy=False):
             )
             for slot in slots
         ],
-        "days": [(day.pk, day.revision, service.day_snapshot(day)) for day in days],
+        "days": [
+            (
+                day.pk, day.revision,
+                *((str(day.schedule_published_at),) if version >= 3 else ()),
+                service.day_snapshot(day),
+            )
+            for day in days
+        ],
         "tasks": task_rows,
         "executions": list(
             TaskExecution.objects.filter(training_task__in=tasks)
@@ -90,7 +109,7 @@ def check_guard(plan, guard):
             | Q(training_task__schedule_slot__day_id__in=guard["days"])
         )
     )
-    if fingerprint(plan, guard["slots"], guard["days"], legacy="version" not in guard) != guard["fingerprint"]:
+    if fingerprint(plan, guard["slots"], guard["days"], version=guard.get("version", 1)) != guard["fingerprint"]:
         raise ValidationError("来源、目标或发布状态已经变化，请重新预览。")
 
 
@@ -101,10 +120,18 @@ def serial_values(cleaned):
     }
 
 
+def has_published_targets(plan, payload):
+    day_ids = [item["id"] for item in payload if item["type"] == "day"]
+    slot_ids = [item["id"] for item in payload if item["type"] == "slot"]
+    return plan.schedule_days.filter(schedule_published_at__isnull=False).filter(
+        Q(pk__in=day_ids) | Q(slots__pk__in=slot_ids)
+    ).exists()
+
+
 def approval_required(plan, payload, operation, reason):
     from .change_workflow import payload_expired
 
-    required = payload_expired(plan, payload) or (operation != "tasks" and bool(plan.schedule_published_at))
+    required = payload_expired(plan, payload) or (operation != "tasks" and has_published_targets(plan, payload))
     if required and not reason.strip():
         raise ValidationError("已发布或过期修改须填写调整原因和实际执行情况。")
     return required
@@ -248,7 +275,7 @@ def preview(plan, user, command):
             raise ValidationError(f"{label}：已有执行事实，不能覆盖或清空。")
         if operation in {"clear", "unused"} and slot.tasks.exclude(status="cancelled").exists():
             raise ValidationError(f"{label}：请先处理该时段的任务。")
-        service.validate_slot(plan, after, publishing=bool(plan.schedule_published_at) and after["kind"] != "pending")
+        service.validate_slot(plan, after, publishing=bool(slot.day.schedule_published_at) and after["kind"] != "pending")
         for task in slot.tasks.exclude(status="cancelled"):
             service.validate_skills(task, list(task.skill_links.values_list("skill_id", flat=True)), after["domains"])
         day_changed = (
@@ -277,7 +304,7 @@ def preview(plan, user, command):
     if not payload:
         raise ValidationError("没有可执行的变更。" + "；".join(skipped[:10]))
     ids = sorted({slot.pk for slot in targets} | affected_sources)
-    guard = {"slots": ids, "days": sorted(affected_days), "fingerprint": fingerprint(plan, ids, affected_days), "version": 2}
+    guard = {"slots": ids, "days": sorted(affected_days), "fingerprint": fingerprint(plan, ids, affected_days), "version": 3}
     payload[0]["entry_guard"] = guard
     needs_approval = approval_required(plan, payload, operation, command.get("reason", ""))
     return {
@@ -320,7 +347,7 @@ def confirm(plan, user, token):
             raise PermissionDenied
         from .change_workflow import create_change, payload_expired, apply_payload
 
-        if plan.schedule_published_at or payload_expired(plan, payload):
+        if has_published_targets(plan, payload) or payload_expired(plan, payload):
             return create_change(plan, user, payload, data["reason"])
         apply_payload(plan, payload, user)
         service.audit(plan, user, "快捷交换排班", after={"调整": payload})
@@ -383,7 +410,7 @@ def preview_swap(plan, user, command):
                 {"type": "day", "id": day_id, "revision": days[day_id].revision, "before": before, "after": after}
             )
             rows.append({"label": f"{days[day_id].date} 值班 / 日备注", "before": before, "after": after})
-    guard = {"slots": ids, "days": sorted(day_ids), "fingerprint": fingerprint(plan, ids, day_ids), "version": 2}
+    guard = {"slots": ids, "days": sorted(day_ids), "fingerprint": fingerprint(plan, ids, day_ids), "version": 3}
     payload[0]["entry_guard"] = guard
     needs_approval = approval_required(plan, payload, "swap", command.get("reason", ""))
     return {
@@ -400,49 +427,78 @@ def preview_swap(plan, user, command):
     }
 
 
-def withdrawal_state(plan, user, level, task_id=None, *, preview=True):
-    task = plan.tasks.select_related("schedule_slot__day__training_plan").get(pk=task_id) if level == "task" else None
-    if not service.privileged(user) or level not in {"task", "schedule", "plan"}:
+def withdrawal_state(plan, user, level, task_id=None, *, day_id=None, preview=True):
+    if not service.privileged(user) or level not in {"task", "day", "schedule", "plan"}:
         raise PermissionDenied
-    if level == "plan" and (plan.schedule_published_at or plan.tasks.filter(status="published").exists()):
-        raise ValidationError("请先撤回全部任务和排班发布。")
-    if level == "schedule" and plan.tasks.filter(status="published").exists():
-        raise ValidationError("请先撤回全部任务发布。")
-    if not (
-        task.status == "published" if task else plan.published_at if level == "plan" else plan.schedule_published_at
-    ):
+    task = plan.tasks.select_related("schedule_slot__day__training_plan").get(pk=task_id) if level == "task" else None
+    published_days = plan.schedule_days.filter(schedule_published_at__isnull=False)
+    tasks = plan.tasks.all()
+    if task is not None:
+        tasks = tasks.filter(pk=task.pk)
+        published = task.status == "published"
+    elif level in {"day", "schedule"}:
+        if level == "day":
+            published_days = published_days.filter(pk=day_id)
+            tasks = tasks.filter(Q(schedule_slot__day_id=day_id) | Q(
+                schedule_slot__isnull=True, planned_date__in=published_days.values("date"),
+            ))
+        published = published_days.exists()
+        if tasks.filter(status="published").exists():
+            raise ValidationError(
+                "请先撤回当天任务发布。" if level == "day" else "请先撤回全部任务发布。"
+            )
+    else:
+        published = plan.published_at
+        if published_days.exists() or tasks.filter(status="published").exists():
+            raise ValidationError("请先撤回全部任务和排班发布。")
+    if not published:
         raise ValidationError("该内容尚未发布或已撤回。")
-    tasks = plan.tasks.filter(pk=task.pk) if task else plan.tasks.all()
     if has_execution_facts(tasks):
         raise ValidationError("受影响任务已有执行或进度，不能撤回发布。")
     if not preview:
         return
-    ids = list(tasks.exclude(schedule_slot=None).values_list("schedule_slot_id", flat=True))
-    return task, {"slots": ids, "days": [], "fingerprint": fingerprint(plan, ids, []), "version": 2}
+    day_ids = list(published_days.values_list("pk", flat=True)) if level in {"day", "schedule"} else []
+    slot_ids = set(tasks.exclude(schedule_slot=None).values_list("schedule_slot_id", flat=True))
+    slot_ids.update(TrainingScheduleSlot.objects.filter(day_id__in=day_ids).values_list("pk", flat=True))
+    ids = sorted(slot_ids)
+    guard = {
+        "slots": ids, "days": day_ids, "fingerprint": fingerprint(plan, ids, day_ids),
+        "tasks": [list(row) for row in tasks.order_by("pk").values_list("pk", "status")], "version": 3,
+    }
+    return task, guard
 
 
 @transaction.atomic
-def withdraw(plan, user, token):
+def withdraw(plan, user, token, *, level=None, task_id=None, day_id=None):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
     data = signing.loads(token, salt="training.withdraw", max_age=600)
     if data["user"] != user.pk or data["plan"] != plan.pk:
         raise PermissionDenied
+    if level is not None and (data["level"], data.get("task"), data.get("day")) != (level, task_id, day_id):
+        raise PermissionDenied
+    level = data["level"]
     list(TaskExecution.objects.select_for_update().filter(training_task__training_plan=plan))
-    task, guard = withdrawal_state(plan, user, data["level"], data.get("task"))
+    task, guard = withdrawal_state(plan, user, level, data.get("task"), day_id=data.get("day"))
     if guard != data["guard"]:
         raise ValidationError("内容已经变化，请重新预览撤回。")
+    after = {"层级": level}
     if task:
         before = service.task_snapshot(task)
         task.status = "draft"
         task.save(update_fields=["status", "updated_at"])
-    else:
+    elif level == "plan":
         before = service.plan_snapshot(plan)
-        field = "published_at" if data["level"] == "plan" else "schedule_published_at"
-        setattr(plan, field, None)
-        if data["level"] == "plan":
-            plan.status = "draft"
-            TrainingBoardPlan.objects.filter(training_plan=plan).delete()
-        plan.save(update_fields=[field, "status", "updated_at"])
-    service.audit(
-        plan, user, "撤回发布", before=before, after={"层级": data["level"]}, reason=data["reason"], task=task
-    )
+        plan.published_at = None
+        plan.status = "draft"
+        TrainingBoardPlan.objects.filter(training_plan=plan).delete()
+        plan.save(update_fields=["published_at", "status", "updated_at"])
+    else:
+        days = plan.schedule_days.filter(pk__in=guard["days"])
+        before = {"排班发布时间": {
+            day.date.isoformat(): day.schedule_published_at.isoformat() for day in days
+        }}
+        after["日期"] = list(before["排班发布时间"])
+        now = timezone.now()
+        days.update(schedule_published_at=None, revision=F("revision") + 1, updated_at=now)
+        TrainingScheduleSlot.objects.filter(day__in=days).update(revision=F("revision") + 1, updated_at=now)
+    service.audit(plan, user, "撤回发布", before=before, after=after, reason=data["reason"], task=task)

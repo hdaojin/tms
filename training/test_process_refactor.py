@@ -118,7 +118,7 @@ class TrainingProcessTests(ProcessFixture, TestCase):
         from .scheduling import day_snapshot, slot_snapshot
 
         self.client.force_login(self.admin)
-        self.plan.schedule_published_at = None
+        self.plan.schedule_days.update(schedule_published_at=None)
         self.plan.status = "draft"
         self.plan.save()
         day = self.slot.day

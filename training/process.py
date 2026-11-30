@@ -69,7 +69,7 @@ def visible_target(user, target):
     if isinstance(target, PersonalTrainingTask) and target.deleted_at:
         return privileged(user)
     if isinstance(target, TaskExecution) and target.training_task.schedule_slot_id and target.user_id == user.pk:
-        if target.status == "cancelled" or target.revoked_at or target.training_task.status != "published" or not target.training_task.training_plan.published_at or not target.training_task.training_plan.schedule_published_at:
+        if target.status == "cancelled" or target.revoked_at or target.training_task.status != "published" or not target.training_task.training_plan.published_at or not target.training_task.schedule_slot.day.schedule_published_at:
             return False
     return privileged(user) or target.user_id == user.pk or is_coach(user, target)
 
@@ -228,7 +228,7 @@ def official_completion(plan, user=None):
         revoked_at__isnull=True,
     ).exclude(status="cancelled")
     if user is not None:
-        assignments = assignments.filter(user=user, training_task__training_plan__published_at__isnull=False, training_task__training_plan__schedule_published_at__isnull=False)
+        assignments = assignments.filter(user=user, training_task__training_plan__published_at__isnull=False, training_task__schedule_slot__day__schedule_published_at__isnull=False)
     counts = assignments.aggregate(total=Count("pk"), completed=Count("pk", filter=Q(status="completed")))
     counts["rate"] = counts["completed"] / counts["total"] if counts["total"] else None
     return counts

@@ -58,6 +58,8 @@ def build_plan_workbook(plan, user=None, *, import_template=False):
     days = plan.schedule_days.prefetch_related(
         "duty_coaches__profile", "slots__coaches__profile", "slots__domains", Prefetch("slots__tasks", queryset=tasks)
     ).order_by("date")
+    if not import_template:
+        days = days.filter(schedule_published_at__isnull=False)
     row = 3
     for day in days:
         slots = {slot.period: slot for slot in day.slots.all()}
@@ -158,7 +160,7 @@ def check_empty_plan(plan, user):
         raise PermissionDenied
     if not plan.published_at:
         raise ValidationError("请先发布计划，再导入排班。")
-    if plan.schedule_published_at:
+    if plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         raise ValidationError("仅能导入排班尚未发布的空计划。")
     if plan.tasks.exclude(status="cancelled").exists():
         raise ValidationError("计划已有任务，请先清空全部任务。")

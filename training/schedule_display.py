@@ -42,6 +42,7 @@ class ScheduleDayTable(BaseTable):
 
     def render_date(self, record):
         from django.urls import reverse
+        from urllib.parse import urlencode
 
         label = format_html('<span class="whitespace-nowrap">{} 星期{}</span>', record.date.isoformat(), "一二三四五六日"[record.date.weekday()])
         summary = format_html('<div>{}</div><div class="mt-2 text-sm">值班：{}</div><div class="mt-1 whitespace-pre-wrap text-sm">{}</div>', label, record.duty_label, record.visible_note)
@@ -52,9 +53,23 @@ class ScheduleDayTable(BaseTable):
         if record.can_edit_tasks:
             url = reverse("training:day_task_edit", args=[self.plan.pk, record.pk])
             links.append((url, url, "task-editor", "编辑全天任务"))
-        return format_html("{}{}", summary, format_html_join(
+        publication_action = ""
+        if self.plan.published_at and scheduling.can_schedule(self.user, self.plan):
+            route, caption = None, None
+            if not record.schedule_published_at:
+                route, caption = "schedule_day_publish", "发布当天排班"
+            elif scheduling.privileged(self.user):
+                route, caption = "schedule_day_withdraw", "撤回当天排班"
+            if route:
+                url = reverse(f"training:{route}", args=[self.plan.pk, record.pk])
+                query = self.request.GET.copy()
+                query.pop("fragment", None)
+                if query:
+                    url += "?" + urlencode({"return_query": query.urlencode()})
+                publication_action = format_html('<div><a class="link text-xs" href="{}">{}</a></div>', url, caption)
+        return format_html("{}{}{}", summary, format_html_join(
             "", '<div><a class="link text-xs" href="{}" hx-get="{}" hx-target="#{}">{}</a></div>', links
-        ))
+        ), publication_action)
 
     def cell(self, record, period):
         from .schedule_entries import render_slot

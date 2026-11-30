@@ -9,22 +9,21 @@ themes:
 layouts:
   header:
     - home
-    - assessments
-    - worldskills_forum
     - standards
     - training
-    - behaviors
+    - assessments
     - about
   dashboard:
     - notice
-    - feedback
-    - worldskills_forum
     - standards
     - training
     - assessments
     - resources
-    - behaviors
+    - glossary
+    - worldskills_forum
     - meetings
+    - behaviors
+    - feedback
 
 sections:
   - key: home
@@ -36,6 +35,7 @@ sections:
       - key: home
         label: 首页
         url_name: home
+        active_url_names: [dashboard]
         icon_class: icon-[tabler--home] size-5 text-primary
         login_required: false
 
@@ -60,66 +60,35 @@ sections:
             permissions:
               - notices.add_notice
 
-  - key: feedback
-    label: 反馈
-    description: 意见反馈与问题跟踪
-    icon_class: icon-[tabler--message-report] size-5 text-primary
+  - key: standards
+    label: 标准
+    description: 标准体系与考点知识库
+    icon_class: icon-[tabler--target-arrow] size-5 text-info
     items:
-      - key: feedback_group
-        label: 意见反馈
-        icon_class: icon-[tabler--message-report] size-5 text-primary
+      - key: standards_group
+        label: 标准体系
+        icon_class: icon-[tabler--target-arrow] size-5 text-info
         children:
-          - key: feedback
-            label: 意见反馈列表
-            url_name: feedback:list
-            icon_class: icon-[tabler--message-report] size-5 text-primary
-            permissions: [feedback.view_feedback]
-          - key: feedback_create
-            label: 提交反馈
-            url_name: feedback:create
-            icon_class: icon-[tabler--message-plus] size-5 text-success
-            permissions: [feedback.view_feedback, feedback.add_feedback]
-
-  - key: worldskills_forum
-    label: 世赛论坛
-    description: 世界技能论坛翻译与讨论信息
-    icon_class: icon-[tabler--messages] size-5 text-info
-    items:
-      - key: worldskills_forum_group
-        label: 世赛论坛
-        icon_class: icon-[tabler--messages] size-5 text-info
-        children:
-          - key: worldskills_forum
-            label: 最新动态
-            url_name: worldskills_forum:feed
-            icon_class: icon-[tabler--news] size-5 text-info
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_topics
-            label: 主题
-            url_name: worldskills_forum:topic_list
-            icon_class: icon-[tabler--message-circle] size-5 text-primary
-            permissions: [worldskills_forum.view_forumtopic]
-          - key: worldskills_forum_important
-            label: 重要信息
-            url_name: worldskills_forum:important_feed
-            icon_class: icon-[tabler--alert-triangle] size-5 text-warning
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_official
-            label: 官方信息
-            url_name: worldskills_forum:official_feed
-            icon_class: icon-[tabler--rosette] size-5 text-info
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_unread
-            label: 未读信息
-            url_name: worldskills_forum:unread_feed
-            icon_class: icon-[tabler--mail] size-5 text-secondary
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_workbench
-            label: 翻译工作台
-            url_name: worldskills_forum:workbench
-            icon_class: icon-[tabler--language] size-5 text-accent
-            permissions:
-              - worldskills_forum.add_forumpost
+          - key: standards_projects
+            label: 技能项目
+            url_name: standards:project_list
+            icon_class: icon-[tabler--schema] size-5 text-info
+            permissions: [standards.view_skillproject]
+          - key: standards_wsos
+            label: WSOS
+            url_name: standards:wsos_list
+            icon_class: icon-[tabler--list-details] size-5 text-accent
+            permissions: [standards.view_wsosversion]
+          - key: standards_current_tree
+            label: 标准技能树
+            url_name: standards:current_tree_entry
+            icon_class: icon-[tabler--hierarchy-3] size-5 text-success
+            permissions: [standards.view_skillproject]
+          - key: standards_trees
+            label: 技能树版本
+            url_name: standards:tree_list
+            icon_class: icon-[tabler--hierarchy-3] size-5 text-success
+            permissions: [standards.view_skilltreeversion]
 
   - key: training
     label: 训练
@@ -167,56 +136,10 @@ sections:
             url_name: training:log_template_list
             icon_class: icon-[tabler--file-text] size-5 text-success
             permissions: [training.view_traininglogtemplate]
-      - key: glossary_learning_group
-        label: 专业词汇学习
-        icon_class: icon-[tabler--language] size-5 text-accent
-        children:
-          - key: glossary
-            label: 词条浏览
-            url_name: glossary:browse
-            icon_class: icon-[tabler--list-letters] size-5 text-accent
-            permissions: [glossary.view_glossaryentry]
-          - key: glossary_study
-            label: 开始学习
-            url_name: glossary:study_start
-            icon_class: icon-[tabler--brain] size-5 text-success
-            permissions: [glossary.view_glossaryentry, glossary.add_studysession]
-          - key: glossary_my_stats
-            label: 我的统计
-            url_name: glossary:my_stats
-            icon_class: icon-[tabler--chart-bar] size-5 text-info
-            permissions: [glossary.view_studysession]
-          - key: glossary_proposals
-            label: 词条提案
-            url_name: glossary:proposal_list
-            icon_class: icon-[tabler--message-plus] size-5 text-warning
-            permissions:
-              - glossary.view_glossaryentryproposal
-      - key: glossary_manage_group
-        label: 专业词库管理
-        icon_class: icon-[tabler--books] size-5 text-warning
-        children:
-          - key: glossary_manage
-            label: 词库管理
-            url_name: glossary:glossary_list
-            icon_class: icon-[tabler--books] size-5 text-warning
-            permissions:
-              - glossary.change_professionalglossary
-          - key: glossary_imports
-            label: 导入记录
-            url_name: glossary:import_list
-            icon_class: icon-[tabler--file-spreadsheet] size-5 text-success
-            permissions:
-              - glossary.view_glossaryimport
-          - key: glossary_all_stats
-            label: 全部学习统计
-            url_name: glossary:all_stats
-            icon_class: icon-[tabler--chart-histogram] size-5 text-info
-            permissions:
-              - glossary.view_all_study_statistics
 
   - key: assessments
     label: 竞赛与考核
+    header_label: 竞赛
     description: 竞赛、考核、模块、资料与评分
     icon_class: icon-[tabler--trophy] size-5 text-warning
     items:
@@ -241,36 +164,6 @@ sections:
             icon_class: icon-[tabler--user-cog] size-5 text-warning
             permissions: [assessments.view_competitionrole]
 
-  - key: standards
-    label: 标准
-    description: 标准体系与考点知识库
-    icon_class: icon-[tabler--target-arrow] size-5 text-info
-    items:
-      - key: standards_group
-        label: 标准体系
-        icon_class: icon-[tabler--target-arrow] size-5 text-info
-        children:
-          - key: standards_projects
-            label: 技能项目
-            url_name: standards:project_list
-            icon_class: icon-[tabler--schema] size-5 text-info
-            permissions: [standards.view_skillproject]
-          - key: standards_wsos
-            label: WSOS
-            url_name: standards:wsos_list
-            icon_class: icon-[tabler--list-details] size-5 text-accent
-            permissions: [standards.view_wsosversion]
-          - key: standards_current_tree
-            label: 标准技能树
-            url_name: standards:current_tree_entry
-            icon_class: icon-[tabler--hierarchy-3] size-5 text-success
-            permissions: [standards.view_skillproject]
-          - key: standards_trees
-            label: 技能树版本
-            url_name: standards:tree_list
-            icon_class: icon-[tabler--hierarchy-3] size-5 text-success
-            permissions: [standards.view_skilltreeversion]
-
   - key: resources
     label: 资料
     description: 教学笔记
@@ -290,6 +183,96 @@ sections:
             url_name: notes:repo_manage_list
             icon_class: icon-[tabler--book] size-5 text-warning
             superuser_required: true
+
+  - key: glossary
+    label: 英语学习
+    description: 专业词汇学习与词库管理
+    icon_class: icon-[tabler--language] size-5 text-accent
+    items:
+      - key: glossary_group
+        label: 英语学习
+        icon_class: icon-[tabler--language] size-5 text-accent
+        children:
+          - key: glossary
+            label: 词条浏览
+            url_name: glossary:browse
+            icon_class: icon-[tabler--list-letters] size-5 text-accent
+            permissions: [glossary.view_glossaryentry]
+          - key: glossary_study
+            label: 开始学习
+            url_name: glossary:study_start
+            icon_class: icon-[tabler--brain] size-5 text-success
+            permissions: [glossary.view_glossaryentry, glossary.add_studysession]
+          - key: glossary_my_stats
+            label: 我的统计
+            url_name: glossary:my_stats
+            icon_class: icon-[tabler--chart-bar] size-5 text-info
+            permissions: [glossary.view_studysession]
+          - key: glossary_proposals
+            label: 词条提案
+            url_name: glossary:proposal_list
+            icon_class: icon-[tabler--message-plus] size-5 text-warning
+            permissions:
+              - glossary.view_glossaryentryproposal
+          - key: glossary_manage
+            label: 词库管理
+            url_name: glossary:glossary_list
+            icon_class: icon-[tabler--books] size-5 text-warning
+            permissions:
+              - glossary.change_professionalglossary
+          - key: glossary_imports
+            label: 导入记录
+            url_name: glossary:import_list
+            icon_class: icon-[tabler--file-spreadsheet] size-5 text-success
+            permissions:
+              - glossary.view_glossaryimport
+          - key: glossary_all_stats
+            label: 全部学习统计
+            url_name: glossary:all_stats
+            icon_class: icon-[tabler--chart-histogram] size-5 text-info
+            permissions:
+              - glossary.view_all_study_statistics
+
+  - key: worldskills_forum
+    label: 世赛论坛
+    description: 世界技能论坛翻译与讨论信息
+    icon_class: icon-[tabler--messages] size-5 text-info
+    items:
+      - key: worldskills_forum_group
+        label: 世赛论坛
+        icon_class: icon-[tabler--messages] size-5 text-info
+        children:
+          - key: worldskills_forum
+            label: 最新动态
+            url_name: worldskills_forum:feed
+            icon_class: icon-[tabler--news] size-5 text-info
+            permissions: [worldskills_forum.view_forumpost]
+          - key: worldskills_forum_topics
+            label: 主题
+            url_name: worldskills_forum:topic_list
+            icon_class: icon-[tabler--message-circle] size-5 text-primary
+            permissions: [worldskills_forum.view_forumtopic]
+          - key: worldskills_forum_important
+            label: 重要信息
+            url_name: worldskills_forum:important_feed
+            icon_class: icon-[tabler--alert-triangle] size-5 text-warning
+            permissions: [worldskills_forum.view_forumpost]
+          - key: worldskills_forum_official
+            label: 官方信息
+            url_name: worldskills_forum:official_feed
+            icon_class: icon-[tabler--rosette] size-5 text-info
+            permissions: [worldskills_forum.view_forumpost]
+          - key: worldskills_forum_unread
+            label: 未读信息
+            url_name: worldskills_forum:unread_feed
+            icon_class: icon-[tabler--mail] size-5 text-secondary
+            permissions: [worldskills_forum.view_forumpost]
+          - key: worldskills_forum_workbench
+            label: 翻译工作台
+            url_name: worldskills_forum:workbench
+            icon_class: icon-[tabler--language] size-5 text-accent
+            permissions:
+              - worldskills_forum.add_forumpost
 
   - key: meetings
     label: 会议
@@ -317,42 +300,46 @@ sections:
     description: 学生奖惩管理
     icon_class: icon-[tabler--gavel] size-5 text-secondary
     items:
-      - key: behaviors
-        label: 奖惩记录
-        url_name: behaviors:conductrecord_list
-        icon_class: icon-[tabler--list] size-5
-        visibility: conduct_records
-      - key: behavior_summary
-        label: 积分汇总
-        url_name: behaviors:conductsummary_list
-        icon_class: icon-[tabler--chart-bar] size-5
-        visibility: conduct_summaries
-      - key: behavior_policy
-        label: 班级条例
-        url_name: behaviors:policy_index
-        active_url_names: [behaviors:cycle_policies, behaviors:cycle_policy, behaviors:cycle_policy_new, behaviors:cycle_policy_edit, behaviors:policy_rules, behaviors:policy_item_new, behaviors:policy_item_edit, behaviors:cycle_rule_new, behaviors:cycle_rule_edit]
-        icon_class: icon-[tabler--file-text] size-5
-        visibility: conduct_policies
-      - key: behavior_assignment
-        label: 经办分工
-        url_name: behaviors:assignment_index
-        active_url_names: [behaviors:cycle_assignment, behaviors:cycle_assignment_edit]
-        icon_class: icon-[tabler--users] size-5
-        superuser_required: true
-      - key: behavior_config
-        label: 奖惩配置
-        icon_class: icon-[tabler--settings] size-5
+      - key: conduct_group
+        label: 奖惩
+        icon_class: icon-[tabler--gavel] size-5 text-secondary
         children:
-          - key: behavior_categories
-            label: 奖惩分类
-            url_name: behaviors:catalog_categories
+          - key: behaviors
+            label: 奖惩记录
+            url_name: behaviors:conductrecord_list
             icon_class: icon-[tabler--list] size-5
-            permissions: [behaviors.manage_global_conduct_catalog]
-          - key: behavior_rates
-            label: 程度与倍率
-            url_name: behaviors:catalog_rates
-            icon_class: icon-[tabler--adjustments] size-5
-            permissions: [behaviors.manage_global_conduct_catalog]
+            visibility: conduct_records
+          - key: behavior_summary
+            label: 积分汇总
+            url_name: behaviors:conductsummary_list
+            icon_class: icon-[tabler--chart-bar] size-5
+            visibility: conduct_summaries
+          - key: behavior_policy
+            label: 班级条例
+            url_name: behaviors:policy_index
+            active_url_names: [behaviors:cycle_policies, behaviors:cycle_policy, behaviors:cycle_policy_new, behaviors:cycle_policy_edit, behaviors:policy_rules, behaviors:policy_item_new, behaviors:policy_item_edit, behaviors:cycle_rule_new, behaviors:cycle_rule_edit]
+            icon_class: icon-[tabler--file-text] size-5
+            visibility: conduct_policies
+          - key: behavior_assignment
+            label: 经办分工
+            url_name: behaviors:assignment_index
+            active_url_names: [behaviors:cycle_assignment, behaviors:cycle_assignment_edit]
+            icon_class: icon-[tabler--users] size-5
+            superuser_required: true
+          - key: behavior_config
+            label: 奖惩配置
+            icon_class: icon-[tabler--settings] size-5
+            children:
+              - key: behavior_categories
+                label: 奖惩分类
+                url_name: behaviors:catalog_categories
+                icon_class: icon-[tabler--list] size-5
+                permissions: [behaviors.manage_global_conduct_catalog]
+              - key: behavior_rates
+                label: 程度与倍率
+                url_name: behaviors:catalog_rates
+                icon_class: icon-[tabler--adjustments] size-5
+                permissions: [behaviors.manage_global_conduct_catalog]
 
   - key: account
     label: 账户
@@ -360,17 +347,13 @@ sections:
     icon_class: icon-[tabler--user-cog] size-5 text-primary
     items:
       - key: account_self
-        label: 用户中心
+        label: 个人中心
         icon_class: icon-[tabler--user] size-5 text-primary
         children:
-          - key: accounts
-            label: 功能面板
-            url_name: accounts:home
-            icon_class: icon-[tabler--user] size-5 text-primary
-            login_required: true
           - key: account_profile
             label: 个人资料
             url_name: accounts:profile
+            active_app_names: [accounts]
             icon_class: icon-[tabler--user-circle] size-5 text-primary
             login_required: true
           - key: samba
@@ -423,6 +406,26 @@ sections:
             icon_class: icon-[tabler--settings] size-5 text-neutral
             superuser_required: true
 
+  - key: feedback
+    label: 反馈
+    description: 意见反馈与问题跟踪
+    icon_class: icon-[tabler--message-report] size-5 text-primary
+    items:
+      - key: feedback_group
+        label: 意见反馈
+        icon_class: icon-[tabler--message-report] size-5 text-primary
+        children:
+          - key: feedback
+            label: 意见反馈列表
+            url_name: feedback:list
+            icon_class: icon-[tabler--message-report] size-5 text-primary
+            permissions: [feedback.view_feedback]
+          - key: feedback_create
+            label: 提交反馈
+            url_name: feedback:create
+            icon_class: icon-[tabler--message-plus] size-5 text-success
+            permissions: [feedback.view_feedback, feedback.add_feedback]
+
   - key: about
     label: 关于
     description: 公共页面
@@ -455,58 +458,3 @@ sections:
             icon_class: icon-[tabler--components] size-5 text-accent
             debug_only: true
             staff_required: true
-          - key: feedback_create
-            label: 提交反馈
-            url_name: feedback:create
-            icon_class: icon-[tabler--message-plus] size-5 text-success
-            permissions: [feedback.view_feedback, feedback.add_feedback]
-
-  - key: worldskills_forum
-    label: 世赛论坛
-    description: 世界技能论坛翻译与讨论信息
-    icon_class: icon-[tabler--messages] size-5 text-info
-    items:
-      - key: worldskills_forum_group
-        label: 世赛论坛
-        icon_class: icon-[tabler--messages] size-5 text-info
-        children:
-          - key: worldskills_forum
-            label: 最新动态
-            url_name: worldskills_forum:feed
-            icon_class: icon-[tabler--news] size-5 text-info
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_topics
-            label: 主题
-            url_name: worldskills_forum:topic_list
-            icon_class: icon-[tabler--message-circle] size-5 text-primary
-            permissions: [worldskills_forum.view_forumtopic]
-          - key: worldskills_forum_important
-            label: 重要信息
-            url_name: worldskills_forum:important_feed
-            icon_class: icon-[tabler--alert-triangle] size-5 text-warning
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_official
-            label: 官方信息
-            url_name: worldskills_forum:official_feed
-            icon_class: icon-[tabler--rosette] size-5 text-info
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_unread
-            label: 未读信息
-            url_name: worldskills_forum:unread_feed
-            icon_class: icon-[tabler--mail] size-5 text-secondary
-            permissions: [worldskills_forum.view_forumpost]
-          - key: worldskills_forum_workbench
-            label: 翻译工作台
-            url_name: worldskills_forum:workbench
-            icon_class: icon-[tabler--language] size-5 text-accent
-            permissions:
-              - worldskills_forum.add_forumpost
-
-  - key: training
-    label: 训练
-    description: 训练周期与训练日志
-    icon_class: icon-[tabler--run] size-5 text-success
-    items:
-      - key: training_group
-        label: 训练管理
-        icon_class: icon-[tabler--run] size-5 text-success

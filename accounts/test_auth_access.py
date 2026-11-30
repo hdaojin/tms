@@ -42,14 +42,20 @@ class LoginRequiredMiddlewareAccessTests(TestCase):
                 self.assertEqual(response.status_code, 200)
 
     def test_anonymous_user_is_redirected_from_account_home_to_login(self):
-        protected_url = reverse("accounts:home")
+        for route in ["dashboard", "accounts:home"]:
+            with self.subTest(route=route):
+                protected_url = reverse(route)
+                self.assertRedirects(
+                    self.client.get(protected_url),
+                    f"{reverse('accounts:login')}?next={protected_url}",
+                )
 
-        response = self.client.get(protected_url)
+    def test_authenticated_home_entry_and_legacy_address_redirect_to_dashboard(self):
+        self.client.force_login(User.objects.create_user("home-entry-user"))
 
-        self.assertRedirects(
-            response,
-            f"{reverse('accounts:login')}?next={protected_url}",
-        )
+        self.assertEqual(reverse("dashboard"), "/home/")
+        self.assertRedirects(self.client.get(reverse("home")), "/home/")
+        self.assertRedirects(self.client.get(reverse("accounts:home") + "?source=bookmark"), "/home/?source=bookmark")
 
     def test_anonymous_user_is_redirected_from_permission_view_to_login(self):
         protected_url = reverse("accounts:user_list")
@@ -158,12 +164,22 @@ class RememberMeLoginTests(TestCase):
         self.user = User.objects.create_user("remember-me-user", password="testpass123")
 
     def test_login_without_remember_me_expires_on_browser_close(self):
-        self.client.post(
+        response = self.client.post(
             reverse("accounts:login"),
             {"username": "remember-me-user", "password": "testpass123"},
         )
 
+        self.assertRedirects(response, reverse("dashboard"))
         self.assertTrue(self.client.session.get_expire_at_browser_close())
+
+    def test_login_with_next_returns_to_requested_page(self):
+        profile = reverse("accounts:profile")
+        response = self.client.post(
+            reverse("accounts:login"),
+            {"username": "remember-me-user", "password": "testpass123", "next": profile},
+        )
+
+        self.assertRedirects(response, profile)
 
     def test_login_with_remember_me_keeps_default_session(self):
         self.client.post(

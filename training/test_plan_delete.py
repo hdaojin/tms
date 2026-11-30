@@ -77,12 +77,11 @@ class PlanDeleteTests(TrainingFixtureMixin, TestCase):
         self.plan.save()
         published = scheduling.audit(self.plan, self.admin, "发布计划")
         self.assertContains(self.client.post(self.url, {"token": token}), "仅可删除计划和排班均未发布")
-        self.plan.schedule_published_at = timezone.now()
+        self.plan.schedule_days.update(schedule_published_at=timezone.now())
         self.plan.published_at = None
         self.plan.save()
         self.assertContains(self.client.get(self.url), "仅可删除计划和排班均未发布")
-        self.plan.schedule_published_at = None
-        self.plan.save()
+        self.plan.schedule_days.update(schedule_published_at=None)
         scheduling.audit(self.plan, self.admin, "发布排班")
         scheduling.audit(self.plan, self.admin, "撤回发布", after={"层级": "schedule"})
         withdrawn = scheduling.audit(self.plan, self.admin, "撤回发布", after={"层级": "plan"}, reason="计划建错")

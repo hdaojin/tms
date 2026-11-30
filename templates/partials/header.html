@@ -34,12 +34,6 @@
         <div tabindex="0"
              class="dropdown-content z-30 mt-2 w-52 rounded-box border border-base-300 bg-base-100 p-2 shadow"
              role="menu">
-          <a href="{% url 'accounts:home' %}"
-             class="btn btn-ghost btn-block justify-start gap-2"
-             role="menuitem">
-            <span class="icon-[tabler--user] size-5 text-primary"></span>
-            功能面板
-          </a>
           {% if user.is_staff %}
             <a href="{% url 'admin:index' %}"
                class="btn btn-ghost btn-block justify-start gap-2"

@@ -115,7 +115,7 @@ def _log_impact(plan, start, end, ids):
     from .log_exemptions import exempt_users, exemption_history, exemption_rules
     from .selectors import training_log_stat_slots
 
-    if not plan.published_at or not plan.schedule_published_at:
+    if not plan.published_at:
         return set(), {}, set()
     days = set(training_log_stat_slots(plan, start, end).values_list("day__date", flat=True))
     exemptions = exempt_users(exemption_rules(exemption_history(plan)), days)

@@ -33,12 +33,13 @@ def return_url(plan, query=""):
         "mine",
         "sort",
         "page",
+        "weekday",
     }
     params = QueryDict(query or "")
     clean = QueryDict(mutable=True)
     for key in allowed:
         if key in params:
-            clean[key] = params[key]
+            clean.setlist(key, params.getlist(key))
     return reverse("training:plan_detail", args=[plan.pk]) + ("?" + clean.urlencode() if clean else "")
 
 
@@ -261,25 +262,62 @@ def publish_all_tasks(request, pk, task_id=None):
     error, result, token = "", None, ""
     try:
         if request.method == "POST":
-            data = signing.loads(request.POST.get("token", ""), salt="training.publish_all", max_age=600)
+            data = signing.loads(request.POST.get("token", ""), salt="training.publish_tasks", max_age=600)
             if data["user"] != request.user.pk or data["plan"] != plan.pk or data.get("task") != task_id:
                 raise PermissionDenied
-            plan_publish.publish(plan, request.user, data["digest"], task_id=task_id)
+            count = plan_publish.publish(plan, request.user, data["digest"], task_id=task_id, target_ids=data["targets"])
             if task_id is not None:
                 messages.success(request, "任务已发布。")
                 return redirect("training:task_detail", pk=task_id)
-            messages.success(request, "全部任务草稿已发布。")
-            return redirect("training:plan_detail", pk=plan.pk)
+            messages.success(request, f"已发布 {count} 项任务。")
+            return redirect(return_url(plan, data["return_query"]))
         result = plan_publish.preview(plan, request.user, task_id=task_id)
         if result["can_confirm"]:
-            token = signing.dumps({"user": request.user.pk, "plan": plan.pk, "task": task_id, "digest": result["digest"]},
-                                  salt="training.publish_all", compress=True)
+            token = signing.dumps({"user": request.user.pk, "plan": plan.pk, "task": task_id, "digest": result["digest"],
+                                   "targets": result["target_ids"], "return_query": request.GET.get("return_query", "")},
+                                  salt="training.publish_tasks", compress=True)
     except (ValidationError, signing.BadSignature) as exc:
         error = "；".join(exc.messages) if isinstance(exc, ValidationError) else "预览已过期或被修改，请重新预览。"
     return render(request, "training/plan_publish.html", {
         "plan": plan, "result": result, "token": token, "error": error, "task_id": task_id,
-        "page_title": "预览发布任务" if task_id is not None else "统一发布全部任务",
-    })
+        "return_url": return_url(plan, request.GET.get("return_query", "")),
+    }, page_title="预览发布任务" if task_id is not None else "批量发布任务")
+
+
+@require_http_methods(["GET", "POST"])
+def publish_schedule(request, pk, day_id=None):
+    from . import plan_publish
+
+    plan = get_plan(request.user, pk)
+    if not scheduling.can_schedule(request.user, plan):
+        raise PermissionDenied
+    if day_id is not None:
+        get_object_or_404(plan.schedule_days, pk=day_id)
+    query = request.GET.get("return_query", "")
+    salt = "training.schedule_publish"
+    result, token, error = None, "", ""
+    try:
+        if request.method == "POST":
+            data = signing.loads(request.POST.get("token", ""), salt=salt, max_age=600)
+            if data["user"] != request.user.pk or data["plan"] != plan.pk or data["day"] != day_id:
+                raise PermissionDenied
+            count = plan_publish.publish_schedule(
+                plan, request.user, data["digest"], day_id=day_id, target_ids=data["targets"],
+            )
+            messages.success(request, f"已发布 {count} 天排班。")
+            return redirect(return_url(plan, data["return_query"]))
+        result = plan_publish.preview_schedule(plan, request.user, day_id=day_id)
+        if result["can_confirm"]:
+            token = signing.dumps({
+                "user": request.user.pk, "plan": plan.pk, "day": day_id,
+                "targets": result["target_ids"], "digest": result["digest"], "return_query": query,
+            }, salt=salt, compress=True)
+    except (ValidationError, signing.BadSignature) as exc:
+        error = "；".join(exc.messages) if isinstance(exc, ValidationError) else "预览已过期或被修改，请重新预览。"
+    return render(request, "training/plan_publish.html", {
+        "plan": plan, "result": result, "token": token, "error": error, "schedule": True,
+        "return_url": return_url(plan, query),
+    }, page_title="发布当天排班" if day_id is not None else "批量发布排班")
 
 
 @require_http_methods(["GET", "POST"])
@@ -340,14 +378,20 @@ def clear_plan(request, pk, action):
 
 
 @require_http_methods(["GET", "POST"])
-def withdraw_publication(request, pk, level, task_id=None):
+def withdraw_publication(request, pk, level, task_id=None, day_id=None):
     plan = get_plan(request.user, pk)
+    if not scheduling.privileged(request.user):
+        raise PermissionDenied
+    day = get_object_or_404(plan.schedule_days, pk=day_id) if day_id is not None else None
     try:
-        task, guard = operations.withdrawal_state(plan, request.user, level, task_id)
+        task, guard = operations.withdrawal_state(plan, request.user, level, task_id, day_id=day_id)
     except plan.tasks.model.DoesNotExist as exc:
         raise Http404 from exc
     except ValidationError as exc:
-        return render(request, "training/entry_withdraw.html", {"plan": plan, "error": str(exc)}, status=400)
+        return render(request, "training/entry_withdraw.html", {
+            "plan": plan, "day": day, "error": "；".join(exc.messages),
+            "return_url": return_url(plan, request.GET.get("return_query", "")),
+        }, status=400)
     form = WithdrawForm(
         request.POST if request.method == "POST" else None,
         initial={"return_query": request.GET.get("return_query", "")},
@@ -355,12 +399,12 @@ def withdraw_publication(request, pk, level, task_id=None):
     token, error = "", ""
     if request.method == "POST" and request.POST.get("token"):
         try:
-            operations.withdraw(plan, request.user, request.POST["token"])
+            operations.withdraw(plan, request.user, request.POST["token"], level=level, task_id=task_id, day_id=day_id)
         except (ValidationError, signing.BadSignature) as exc:
             error = str(exc)
         else:
             data = signing.loads(request.POST["token"], salt="training.withdraw", max_age=600)
-            messages.success(request, "已撤回本层发布，下级发布状态和历史分配均已保留。")
+            messages.success(request, "已撤回发布，原有内容与历史分配已保留。")
             return redirect(return_url(plan, data.get("return_query", "")))
     elif request.method == "POST" and form.is_valid():
         token = signing.dumps(
@@ -369,6 +413,7 @@ def withdraw_publication(request, pk, level, task_id=None):
                 "plan": plan.pk,
                 "level": level,
                 "task": task_id,
+                "day": day_id,
                 "guard": guard,
                 "reason": form.cleaned_data["reason"],
                 "return_query": form.cleaned_data["return_query"],
@@ -382,7 +427,8 @@ def withdraw_publication(request, pk, level, task_id=None):
         {
             "plan": plan,
             "task": task,
-            "level": {"plan": "计划", "schedule": "排班", "task": "任务"}[level],
+            "day": day,
+            "level": {"plan": "计划", "schedule": "全部排班", "day": "当天排班", "task": "任务"}[level],
             "withdraws_board": level == "plan",
             "form": form,
             "token": token,

@@ -29,7 +29,7 @@ from .training_return import with_training_return
 PERIOD_ORDER = {period: index for index, period in enumerate(TrainingScheduleSlot.Period.values)}
 PUBLISHED_SCHEDULE = Q(
     training_plan__published_at__isnull=False,
-    training_plan__schedule_published_at__isnull=False,
+    schedule_slot__day__schedule_published_at__isnull=False,
 )
 PUBLISHED_TASK = Q(status=TrainingTask.Status.PUBLISHED) & (
     Q(schedule_slot__isnull=True) | PUBLISHED_SCHEDULE

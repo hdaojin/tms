@@ -22,7 +22,7 @@ DRAFT_ACTIONS = (
 )
 PUBLICATION_HISTORY = Q(task__isnull=True) & (
     Q(action__in=("发布计划", "发布排班"))
-    | Q(action="撤回发布", after__层级__in=("plan", "schedule"))
+    | Q(action="撤回发布", after__层级__in=("plan", "schedule", "day"))
 )
 LOG_EXEMPTION_HISTORY = Q(task__isnull=True, action__in=LOG_EXEMPTION_ACTIONS.values())
 PARTICIPATION_RANGE_HISTORY = Q(task__isnull=True, action=PARTICIPATION_RANGE_ACTION)
@@ -30,7 +30,7 @@ ARCHIVABLE_HISTORY = PUBLICATION_HISTORY | LOG_EXEMPTION_HISTORY | PARTICIPATION
 
 
 def blocked_reason(plan):
-    if plan.status != TrainingPlan.Status.DRAFT or plan.published_at or plan.schedule_published_at:
+    if plan.status != TrainingPlan.Status.DRAFT or plan.published_at or plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         return "仅可删除计划和排班均未发布的草稿计划。"
     if (
         plan.personal_tasks.exists()

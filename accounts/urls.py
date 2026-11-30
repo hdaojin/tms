@@ -1,11 +1,11 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
+from django.views.generic import RedirectView
 from .views import (
     CustomLoginView,
     RoleListView,
     UserDetailView,
     UserListView,
-    account_home,
     account_profile,
     account_signup,
     generate_invitation,
@@ -25,7 +25,7 @@ app_name = 'accounts'
 
 
 urlpatterns = [
-    path('home/', account_home, name="home"),
+    path('home/', RedirectView.as_view(pattern_name="dashboard", query_string=True), name="home"),
     path('login/', CustomLoginView.as_view(
         template_name='accounts/login.html',
         authentication_form=CustomAuthenticationForm,

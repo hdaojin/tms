@@ -171,7 +171,7 @@ def departure_impact(dates, new_date, *, lock=False, now=None):
 def departure_log_dates(plan, proposed):
     from .selectors import _daily_competitors, training_log_stat_slots
 
-    if not plan.published_at or not plan.schedule_published_at:
+    if not plan.published_at:
         return []
     start = max(plan.start_date, min(day for day, _ in proposed.values()))
     dates = list(training_log_stat_slots(plan, start, plan.end_date).order_by("day__date")
