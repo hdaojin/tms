@@ -13,7 +13,8 @@
       <input type="hidden" name="stage" value="confirm_groups">
       <input type="hidden" name="token" value="{{ preview.token }}">
       <button class="btn btn-primary" type="submit">确认添加</button>
-      <a class="btn btn-outline" href="{{ return_url }}#participants">取消</a>
+      {% comment %}使用不同的查询参数，确保浏览器重新加载选手列表。{% endcomment %}
+      <a class="btn btn-outline" href="{{ return_url }}&amp;section=participants#participants">取消</a>
     </form>
   </div>
 </section>

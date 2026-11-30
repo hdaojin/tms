@@ -133,6 +133,22 @@ class PlanMembersTests(TrainingFixtureMixin, TestCase):
         self.plan.refresh_from_db()
         self.assertEqual(self.plan.implementation_audience, group.name)
 
+    def test_cancel_add_preview_returns_to_filtered_candidates(self):
+        url = self.url + "?mode=add&q=student"
+        preview = self.client.post(url + "#participants", {
+            "stage": "select", "operation": "add", "selection": "selected",
+            "group_selection": "1", "users": [self.student.pk],
+        })
+        cancel_url = url + "&section=participants#participants"
+        self.assertContains(
+            preview, f'<a class="btn btn-outline" href="{cancel_url}">取消</a>', html=True,
+        )
+        candidates = self.client.get(cancel_url)
+        self.assertTemplateUsed(candidates, "training/plan_members.html")
+        self.assertContains(candidates, 'id="participants"')
+        self.assertEqual(candidates.wsgi_request.GET["q"], "student")
+        self.assertFalse(self.plan.participants.exists())
+
     def test_remove_and_restore_keep_identity_and_execution(self):
         participant = TrainingPlanParticipant.objects.create(training_plan=self.plan, user=self.student, was_initial=True)
         task = TrainingTask.objects.create(training_plan=self.plan, title="历史任务", created_by=self.admin,
