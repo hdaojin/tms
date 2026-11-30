@@ -47,6 +47,12 @@ return render(request, "demo/list.html#results", context)
 
 组件局部标题不得复用页面级 `title` 变量；例如表格包装组件使用 `table_title` 或 `wrapper_title`，页面标题只由 `partials/page_header.html` 渲染。
 
+## 全局消息
+
+- 操作结果和全局错误使用 Django messages，前台布局统一在导航下方居中显示 DaisyUI Alert。信息和成功提示在 6 秒后关闭，悬停或聚焦时暂停。警告和错误需手动关闭。
+- HTMX 局部成功响应使用 `layouts/htmx.html`，或显式引入 `partials/messages.html` 并设置 `messages_oob=True`，把消息追加到全局消息区。前端需要发出全局消息时，派发窗口事件 `tms:toast`，事件详情提供 `type` 和 `message`。
+- 字段错误、表单级校验、预览结果和页面状态留在对应内容中。需要用户决定是否继续的操作沿用确认弹窗或确认页。
+
 ## 表单与详情页的视觉一致性
 
 - 设计或修改页面时，以全站现有布局、DaisyUI 主题和公共组件为基准。同一对象的详情页与新增／编辑页应保持对应字段的顺序、列数和响应式断点，以及标签、内容的字体、字号和颜色一致；详情独有的信息可安排在对应字段之后。

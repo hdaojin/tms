@@ -100,13 +100,13 @@
                   <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
                     <span class="min-w-0 wrap-break-word">{{ execution.user.display_name }}</span>
                     {% if execution.status == 'completed' %}
-                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-success" size_class="badge-sm" only %}
+                      {% include "components/badge.html" with label=execution.get_status_display variant_class="badge-outline" extra_class="badge-success" size_class="badge-sm" only %}
                     {% elif execution.status == 'in_progress' %}
-                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-info" size_class="badge-sm" only %}
+                      {% include "components/badge.html" with label=execution.get_status_display variant_class="badge-outline" extra_class="badge-info" size_class="badge-sm" only %}
                     {% elif execution.status == 'partially_completed' or execution.status == 'unfinished' %}
-                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-warning" size_class="badge-sm" only %}
+                      {% include "components/badge.html" with label=execution.get_status_display variant_class="badge-outline" extra_class="badge-warning" size_class="badge-sm" only %}
                     {% elif execution.status == 'blocked' or execution.status == 'cancelled' %}
-                      {% include "components/badge.html" with label=execution.get_status_display extra_class="badge-error" size_class="badge-sm" only %}
+                      {% include "components/badge.html" with label=execution.get_status_display variant_class="badge-outline" extra_class="badge-error" size_class="badge-sm" only %}
                     {% else %}
                       {% include "components/badge.html" with label=execution.get_status_display variant_class="badge-outline" extra_class="text-base-content/70" size_class="badge-sm" only %}
                     {% endif %}

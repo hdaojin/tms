@@ -503,17 +503,12 @@ if [[ "${INCLUDE_DJANGO_FIXTURE}" == "1" ]]; then
     FIXTURE_TMP="$(mktemp /tmp/tms-django-data.XXXXXX.json.gz)"
     chown "${APP_OS_USER}:${APP_OS_USER}" "${FIXTURE_TMP}"
 
-    set +e
-    run_django dumpdata \
+    if run_django dumpdata \
         --all \
         --natural-foreign \
         --natural-primary \
         --indent 2 \
-        --output "${FIXTURE_TMP}"
-    fixture_rc=$?
-    set -e
-
-    if [[ "${fixture_rc}" -eq 0 && -s "${FIXTURE_TMP}" ]]; then
+        --output "${FIXTURE_TMP}" && [[ -s "${FIXTURE_TMP}" ]]; then
         install -m 0600 "${FIXTURE_TMP}" "${FIXTURE_FILE}"
     else
         warn "Django dumpdata 失败；PostgreSQL pg_dump 仍是权威主备份。"

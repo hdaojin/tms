@@ -60,7 +60,7 @@ def plan_actions(plan, user, return_query):
     ])
     if scheduler and can_add_tasks:
         actions.append(action("批量填写任务", reason=unavailable))
-    if user.has_perm("training.add_personaltrainingtask") and plan.participants.filter(user=user, is_active=True).exists():
+    if user.has_perm("training.add_personaltrainingtask") and plan.participants.filter(user=user).exists():
         actions.append(action("添加自主任务", "personal_create", description="为自己添加自主训练任务。"))
     if scheduler:
         actions.append(action("统一发布排班", "schedule_publish", reason=_schedule_reason(plan), post=True, description="发布整份计划的排班。"))

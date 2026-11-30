@@ -48,6 +48,15 @@ User = get_user_model()
 class CustomLoginView(LoginView):
     """登录视图：勾选“记住我”时保持默认会话有效期，不勾选则关闭浏览器即失效。"""
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if context.get(self.redirect_field_name):
+            if self.request.user.is_authenticated:
+                messages.warning(self.request, "你的账户没有访问此页面的权限。请登录具有访问权限的账户。")
+            else:
+                messages.warning(self.request, "请登录以查看此页面。")
+        return context
+
     def form_valid(self, form):
         auth_login(self.request, form.get_user())
         if not self.request.POST.get("remember_me"):
@@ -63,10 +72,10 @@ def account_signup(request):
     if request.method == 'POST':
         form = CustomUserCreationForm(request.POST)
         if not allow_registration_submission():
+            messages.warning(request, "当前注册提交较多，请稍后重试。")
             response = render(request, 'accounts/signup.html', {
                 'title': "新用户注册",
                 'form': CustomUserCreationForm(),
-                'registration_throttled': True,
             }, status=429)
             response["Retry-After"] = "60"
             return response
@@ -81,6 +90,7 @@ def account_signup(request):
                     raise
                 form.add_error("username", "该用户名已被使用。")
             else:
+                messages.success(request, "注册成功。")
                 return render(request, 'accounts/signup_done.html', {'title': "注册成功", 'new_user': user})
     else:
         form = CustomUserCreationForm()

@@ -45,7 +45,7 @@ PostgreSQL 127.0.0.1:5432
 | `/etc/tms/tms.env` | `root:tms 0640`，systemd 运行配置和应用数据库凭据 |
 | `/etc/tms/migrate.env` | `root:root 0600`，迁移数据库凭据 |
 | `/var/lib/tms` | 计划、维护标志和部署状态 |
-| `/var/backups/tms` | root-only 完整备份；部署不会自动清理 |
+| `/var/backups/tms` | root-only 数据库备份及历史全量备份，部署不会自动清理 |
 
 Gunicorn 由无登录 shell、无 sudo 的系统用户 `tms` 运行，只监听 `127.0.0.1:8010`。
 release 中的业务代码为 `root:tms`，运行用户只读；`staticfiles` 为 `root:caddy`，Caddy 只读。
@@ -222,20 +222,13 @@ sudo tms-deploy verify
 sudo tms-deploy status
 ```
 
-非首次 `apply` 默认在任何活动变更前调用当前 release 的 `scripts/backup_tms.sh`，传入：
+非首次 `apply` 预检待执行迁移，默认在维护模式下停止 Web 和训练日志 worker，然后只导出线上 PostgreSQL。
+如有独立的写入任务，维护窗口内应先停用它们。备份空间按数据库大小预估，不计入媒体或源码。
+数据库 custom dump 经 `pg_restore --list` 读取并通过 SHA256 校验后，才发布到
+`/var/backups/tms/postgres-<UTC时间>-<随机后缀>/`。空间不足、导出或校验失败会中止升级，
+并尝试恢复旧服务。已有维护状态或待核查迁移时，保留维护状态。
 
-```text
-PROJECT_DIR=/srv/tms/current
-BACKUP_ROOT=/var/backups/tms
-ENV_FILE=/etc/tms/tms.env
-APP_OS_USER=tms
-INCLUDE_GIT_BUNDLE=0
-```
-
-脚本要求新备份出现、`SHA256SUMS` 全部通过，并用 `pg_restore --list` 读取 PostgreSQL custom dump。
-空间不足或验证失败时停止，不进入维护、不停止 Gunicorn。备份不会被自动删除。
-
-频繁更新且本次无需备份时，可显式跳过：
+只有没有待执行数据库迁移、AI APP 转换或未完成的迁移发布时，才可显式跳过：
 
 ```bash
 sudo tms-deploy apply <plan-id> --confirm-sha <完整SHA> --skip-backup
@@ -243,14 +236,13 @@ sudo tms-deploy apply <plan-id> --confirm-sha <完整SHA> --skip-backup
 sudo tms-update apply <plan-id> --confirm-sha <完整SHA> --skip-backup
 ```
 
-`--skip-backup` 仅对本次 apply 生效，跳过完整备份及其空间/完整性检查，并输出警告。
-SHA、计划哈希、最低可用空间、维护、迁移、切换和健康检查仍照常执行；失败处理不变。
-首次安装原本不执行升级备份，此参数对首次安装无额外作用。跳过后不会生成本次更新前的恢复副本。
+`--skip-backup` 仅对本次 apply 生效。SHA、计划哈希、最低可用空间、维护、切换和健康检查仍照常执行。首次安装不创建升级备份。
 已有服务器需先按第 3 节重新安装审阅后的两个脚本，再重新生成计划（更新入口会使旧计划的脚本哈希失效）。
 
-随后创建维护标志、停止 Gunicorn、用 `tms_migrator` 迁移、重新投影现有表/序列权限、原子切换、启动和检查。
-若没有待执行迁移且健康检查失败，自动恢复上一 `current` 链接；若检测到并执行了迁移，则保持维护状态，
-不自动倒迁移、不切回旧代码、不恢复备份，只报告失败供前滚修复或完整恢复。
+备份之后用 `tms_migrator` 执行待处理迁移、重新投影现有表和序列权限，再原子切换并启动候选版本。
+在写库迁移或 AI APP 转换开始前，脚本记录 `/var/lib/tms/migration-pending`，发布验收通过后才清除。
+未执行迁移且健康检查失败时，脚本尝试切回上一版本。迁移已开始时，失败会保留维护状态并禁止代码回滚，
+由维护人员根据迁移记录选择前滚或恢复。重试产生的备份可能已包含部分迁移，应按元数据识别原始升级前备份。
 
 ## 7. Basic Auth 管理
 
@@ -320,28 +312,27 @@ plan 会展示豁免网段，配置哈希变化会使旧计划失效。即使配
 
 ## 9. 备份、恢复和回滚
 
-手工备份可在维护窗口使用与自动升级相同的参数调用：
+升级备份的 `metadata/backup-info.txt` 记录备份时的版本 SHA、目标发布和数据库角色。可以将该目录复制到隔离环境，
+使用审阅过的恢复脚本先预览，再去掉 `--dry-run` 执行演练：
 
 ```bash
-sudo env PROJECT_DIR=/srv/tms/current \
-  BACKUP_ROOT=/var/backups/tms \
-  ENV_FILE=/etc/tms/tms.env \
-  APP_OS_USER=tms \
-  INCLUDE_GIT_BUNDLE=0 \
-  /srv/tms/current/scripts/backup_tms.sh
+sudo bash scripts/restore_tms.sh --backup /var/backups/tms/<数据库备份目录> --dry-run
 ```
 
-备份和恢复细节见 [backup-tms.md](backup-tms.md) 与
-[TMS-backup-restore-drill.md](TMS-backup-restore-drill.md)。恢复前必须把备份复制到隔离环境演练，核对归档校验、
-PostgreSQL 版本、环境文件、公共/私有媒体和恢复后的权限。生产完整恢复是独立破坏性操作，不由部署脚本自动执行。
+正式恢复前先停写并完成隔离演练，核对 PostgreSQL 版本、迁移记录和数据库访问权限。
+生产恢复需要保留或重建原数据库所有者、运行角色及对应凭据。全量备份和历史归档的恢复流程见
+[backup-tms.md](backup-tms.md) 和 [TMS-backup-restore-drill.md](TMS-backup-restore-drill.md)。
 
-只有当前部署状态明确记录“未执行迁移”时，才允许代码级回滚：
+公共和私有媒体、教学笔记、运行配置与加密密钥交由独立系统级备份覆盖。会移动、重写或删除媒体的升级，
+应在同一停写窗口保存相应目录的文件恢复点。部署脚本不会自动执行数据库或文件恢复。
+
+只有当前部署状态匹配运行版本、明确记录未执行迁移，且没有未完成的迁移发布时，才允许切回记录的上一版本：
 
 ```bash
 sudo tms-deploy rollback --to <release-id>
 ```
 
-执行过迁移时必须选择前滚修复，或进入经审核的完整数据库/文件恢复流程。不要用旧代码连接已迁移数据库碰运气。
+执行过迁移时，选择前滚修复，或恢复升级前的数据库并切换到配套代码；媒体恢复根据本次发布是否改动文件决定。
 
 旧 release 默认保留至少 5 个。清理先展示候选，交互输入 `DELETE`，或在已审阅候选后显式使用 `--yes`：
 
@@ -373,7 +364,7 @@ sudo tms-deploy prune --keep 5
   脚本不会递归修改日志目录或其他站点的日志。手工校验也应使用 `sudo -u caddy caddy validate`，避免再次由 root 创建日志。
 - **迁移后健康检查失败**：维护标志会保留。查看 `journalctl -u tms.service` 和迁移记录，优先前滚修复；需要恢复时走完整恢复演练。
 - **无迁移但切换失败**：脚本会尝试恢复旧链接；仍须检查旧服务健康与外部 HTTPS。
-- **空间不足**：清理应由独立人工决策完成。部署脚本不会删除备份；release 只通过 `prune` 删除。
+- **空间不足**：清理应由独立人工决策完成。部署脚本保留已验证的备份；release 只通过 `prune` 删除。
 - **swap 冲突**：已有 swap、`/swapfile` 已存在未启用或 `/etc/fstab` 校验失败时停止，先人工确认现状。
 - **首次安装中断**：若两个环境文件、两个数据库角色和目标数据库都完整，重复同一 `apply` 会复用该恢复点；任何只完成一部分的状态都会停止。此时先离线核对数据库、文件权限和日志，不要直接删除角色、数据库或秘密后盲目重试。
 
@@ -581,7 +572,7 @@ sudo tms-update status
 
 它只开放更新相关命令，不接受 `--first-install`。仍须人工审阅 SHA 和迁移计划；不会直接 `git pull` 当前代码。
 新 release 自动按其 `uv.lock` 安装运行依赖，前端使用随代码提交的构建产物。
-备份（可在 apply 时显式指定 `--skip-backup` 跳过）、维护、迁移、原子切换和失败处理全部复用 `tms-deploy`，两种 TLS 模式一致。
+维护、数据库备份、迁移、原子切换和失败处理全部复用 `tms-deploy`，两种 TLS 模式一致。
 
 ### 训练日志 AI 后台进程
 

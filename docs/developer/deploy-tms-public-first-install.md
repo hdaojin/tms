@@ -287,5 +287,5 @@ sudo /usr/local/sbin/tms-update verify
 sudo /usr/local/sbin/tms-update status
 ```
 
-日常更新会在活动变更前执行完整备份并验证。开发端 Python/npm 依赖升级与前端构建流程见
+日常更新默认在停止 Web 和训练日志后台服务后备份并验证 PostgreSQL，随后执行迁移和发布验收。媒体、笔记和运行配置由独立的系统级备份覆盖。开发端 Python/npm 依赖升级与前端构建流程见
 [完整手册第 13 节](deploy-tms-production.md#13-依赖和-tms-更新)。

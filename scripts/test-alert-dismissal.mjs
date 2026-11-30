@@ -28,6 +28,7 @@ function setup(t, autoDismissLevels, { initiallyRendered = true } = {}) {
     return alert;
   });
   document.querySelector = () => null;
+  document.getElementById = () => null;
   document.querySelectorAll = (selector) =>
     selector === "[data-dismiss-alert]" && initiallyRendered
       ? alerts.map((alert) => alert.button)

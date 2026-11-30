@@ -159,6 +159,7 @@
           <input type="hidden" name="editor" value="1">
           <input type="hidden" name="source_digest" value="{{ source_digest }}">
           {{ body_form.revision }}
+          {% include "components/form_errors.html" with form=body_form %}
           <p class="text-sm text-base-content/70">在线 Markdown 编辑器后续提供。</p>
           {% if note_available and not running and job.status != "ready" and job.status != "review" %}
             <button type="button" class="btn btn-outline btn-sm self-start" hx-get="{% querystring note_candidates=1 %}"
@@ -174,6 +175,7 @@
               <summary class="collapse-title font-semibold">{% if can_prepare %}AI 设置与扩展信息{% else %}日志插图{% endif %}</summary>
               <div class="collapse-content space-y-3">
                 {% if can_prepare %}
+                  {% include "components/form_errors.html" with form=generation_form %}
                   {% include "components/field.html" with field=generation_form.model %}
                   {{ generation_form.model_reasoning_settings|json_script:"training-log-reasoning-settings" }}
                   <div class="grid gap-3 sm:grid-cols-2" data-log-reasoning {% if not generation_form.selected_reasoning_settings %}hidden{% endif %}>
@@ -190,6 +192,7 @@
                   {% include "components/field.html" with field=generation_form.references %}
                   {% if images %}{% include "components/field.html" with field=generation_form.text_only %}{% endif %}
                 {% endif %}
+                {% include "components/form_errors.html" with form=image_form %}
                 {% include "components/field.html" with field=image_form.images %}
                 {% if image_form.progress_images.field.queryset.exists %}
                   {% include "components/field.html" with field=image_form.progress_images %}

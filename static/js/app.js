@@ -67,6 +67,37 @@
     });
   }
 
+  function initSiteMessages() {
+    const region = document.getElementById("site-messages");
+    if (!region) return;
+
+    window.addEventListener("tms:toast", function (event) {
+      const { type, message } = event.detail || {};
+      if (typeof type !== "string" || typeof message !== "string" || !message.trim()) return;
+      const template = document.getElementById(`site-message-${type}`);
+      if (!template?.content) return;
+      const alert = template.content.firstElementChild.cloneNode(true);
+      alert.querySelector("[data-alert-message]").textContent = message;
+      region.append(alert);
+      initDismissibleAlerts(region);
+    });
+
+    // A native modal makes elements outside it inert and paints above them.
+    // Move the same stack into the active modal to keep its messages and timers.
+    let modals = [...document.querySelectorAll("dialog:modal")];
+    const observer = new MutationObserver(function (changes) {
+      modals = modals.filter((modal) => modal.isConnected && modal.matches(":modal"));
+      for (const { type, target } of changes) {
+        if (type === "attributes" && target.matches("dialog:modal") && !modals.includes(target))
+          modals.push(target);
+      }
+      const parent = modals.at(-1) || document.body;
+      if (region.parentElement !== parent) parent.append(region);
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ["open"] });
+    if (modals.length) modals.at(-1).append(region);
+  }
+
   function initAlertTimeout(alert) {
     let remaining = 6000;
     let deadline;
@@ -638,6 +669,7 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     initAll(document);
+    initSiteMessages();
   });
   document.addEventListener("click", function (event) {
     const searchResult = event.target.closest("[data-skill-tree-search-locate]");

@@ -11,5 +11,6 @@
     <div id="demo-form-body">
       {% include "components/form.html" with form=form action=request.path submit_label="保存" hx_attrs='hx-post="" hx-target="#demo-form-body" hx-swap="outerHTML"' %}
     </div>
+    {% if request.htmx %}{% include "partials/messages.html" with messages_oob=True %}{% endif %}
   {% endpartialdef %}
 {% endblock %}

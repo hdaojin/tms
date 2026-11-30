@@ -13,7 +13,7 @@
             <section id="task-{{ row.execution.pk }}" class="space-y-2 py-3 first:pt-0">
               <div class="flex flex-wrap items-center gap-2">
                 {% for link in task.domain_links.all %}
-                  <span class="badge badge-soft badge-primary badge-sm">{{ link.technical_domain.name }}</span>
+                  <span class="badge badge-outline badge-primary badge-sm">{{ link.technical_domain.name }}</span>
                 {% endfor %}
                 {% for item in row.group %}<span class="badge badge-outline badge-sm">{{ item.training_task.schedule_slot.get_period_display }}</span>{% endfor %}
                 {% if show_plan_names %}<span class="text-sm text-base-content/70">{{ task.training_plan.title }}</span>{% endif %}

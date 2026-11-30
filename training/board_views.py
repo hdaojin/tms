@@ -19,8 +19,8 @@ from .board_selectors import public_board_plans
 from .checklists import completion_counts
 from .daily_progress import displayed_execution_status
 from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending, training_day_is_available, training_day_url, training_upload_url
-from .models import TaskExecution, TrainingLog, TrainingPlanStaff, TrainingProgress, TrainingScheduleSlot, TrainingTask
-from .process import personal_tasks_for
+from .models import TaskExecution, TrainingLog, TrainingPlan, TrainingPlanStaff, TrainingProgress, TrainingScheduleSlot, TrainingTask
+from .process import is_personal_training_day, personal_tasks_for
 from .scheduling import visible_plans
 from .selectors import visible_task_executions_for, visible_training_tasks_for
 from .training_return import with_training_return
@@ -89,22 +89,37 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
         plans = visible_plans(user)
         own_plans = plans.filter(participants__user=user, participants__is_active=True)
         current_plans = plans.filter(start_date__lte=day, end_date__gte=day)
-        is_competitor = own_plans.filter(pk__in=current_plans).exists() or own_tasks.filter(planned_date=day).exists()
+        eligible_plans = [
+            plan for plan in current_plans.filter(participants__user=user)
+            if is_personal_training_day(plan, user, day)
+        ]
+        own_personal = personal_tasks_for(user).filter(user=user)
+        coached_personal = personal_tasks_for(user, coach_only=True)
+        is_competitor = (
+            bool(eligible_plans) or own_tasks.filter(planned_date=day).exists() or own_personal.filter(date=day).exists()
+        )
         is_coach = coach_tasks.filter(planned_date=day).exists() or current_plans.filter(
             Q(staff_members__user=user, staff_members__role=TrainingPlanStaff.Role.COACH, staff_members__is_active=True)
             | Q(schedule_days__slots__coaches=user)
         ).exists()
         if not is_competitor and not is_coach:
-            is_coach = coach_tasks.exists() and not (own_tasks.exists() or own_plans.exists())
+            is_coach = coached_personal.filter(date=day).exists() or (
+                (coach_tasks.exists() or coached_personal.exists()) and not (own_tasks.exists() or own_plans.exists())
+            )
         coach_view = is_coach and not is_competitor
 
         tasks = coach_tasks if coach_view else own_tasks
-        personal = personal_tasks_for(user).filter(user=user) if not coach_view else None
+        personal = coached_personal if coach_view else own_personal
         related_plans = plans.filter(pk__in=tasks.order_by().values("training_plan_id"))
-        if not coach_view:
+        personal_plan_ids = personal.order_by().values("training_plan_id")
+        if coach_view:
+            related_plans = TrainingPlan.objects.filter(
+                Q(pk__in=related_plans.values("pk")) | Q(pk__in=personal_plan_ids)
+            )
+        else:
             related_plans = plans.filter(
                 Q(pk__in=related_plans.values("pk")) | Q(pk__in=own_plans.values("pk"))
-                | Q(pk__in=personal.order_by().values("training_plan_id"))
+                | Q(pk__in=personal_plan_ids) | Q(pk__in=[plan.pk for plan in eligible_plans])
             )
         related_plans = list(related_plans.order_by("-start_date", "pk"))
         requested_plan = self.request.GET.get("plan")
@@ -119,12 +134,10 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
             selected_plan = plan_choices[0]
         if selected_plan:
             tasks = tasks.filter(training_plan=selected_plan)
-            if personal is not None:
-                personal = personal.filter(training_plan=selected_plan)
+            personal = personal.filter(training_plan=selected_plan)
         elif related_plans:
             tasks = tasks.none()
-            if personal is not None:
-                personal = personal.none()
+            personal = personal.none()
         origin = {"date": day.isoformat()}
         if scope:
             origin["scope"] = scope
@@ -137,14 +150,13 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
             {key: value for key, value in origin.items() if key != "history"}
             if show_history else {**origin, "history": "1"},
         )
-        if personal is not None:
-            personal = personal.select_related("domain")
-            if scope == "week":
-                personal = personal.filter(date__range=(week_start, week_end))
-            elif not scope:
-                personal = personal.filter(date=day)
-            for item in personal:
-                item.training_url = with_training_return(reverse("training:personal_detail", args=[item.pk]), origin)
+        personal = personal.select_related("domain")
+        if scope == "week":
+            personal = personal.filter(date__range=(week_start, week_end))
+        elif not scope:
+            personal = personal.filter(date=day)
+        for item in personal:
+            item.training_url = with_training_return(reverse("training:personal_detail", args=[item.pk]), origin)
         upcoming_task = None
         if scope == "week":
             tasks = tasks.filter(planned_date__range=(week_start, week_end))
@@ -310,7 +322,8 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
             personal_tasks=personal, plan_choices=plan_choices, selected_plan=selected_plan,
             show_history=show_history, plan_query=plan_query, history_query=history_query,
             has_history=any(plan.end_date < today for plan in related_plans),
-            personal_plans=own_plans.filter(pk__in=current_plans, pk=selected_plan.pk) if selected_plan else own_plans.none(),
+            can_add_personal=not coach_view and selected_plan in eligible_plans
+            and user.has_perm("training.add_personaltrainingtask"),
         )
         return context
 

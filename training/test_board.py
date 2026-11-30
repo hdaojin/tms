@@ -30,9 +30,9 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         task.executions.filter(user=self.student).update(status=TaskExecution.Status.COMPLETED)
         self.client.force_login(self.coach)
         url = reverse("training:task_detail", args=[task.pk])
-        published = '<span class="badge badge-soft badge-sm badge-info">已发布</span>'
-        expired = '<span class="badge badge-soft badge-sm badge-warning">已过期</span>'
-        completed = '<span class="badge badge-soft badge-sm badge-success">已完成</span>'
+        published = '<span class="badge badge-outline badge-sm badge-info">已发布</span>'
+        expired = '<span class="badge badge-outline badge-sm badge-warning">已过期</span>'
+        completed = '<span class="badge badge-outline badge-sm badge-success">已完成</span>'
 
         response = self.client.get(url)
         self.assertContains(response, published, html=True)
@@ -52,18 +52,18 @@ class TrainingBoardTests(ProcessFixture, TestCase):
             self.assertContains(response, expired, html=True)
             self.assertContains(response, completed, html=True)
             plan = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
-            task_published = '<span class="badge badge-soft badge-sm badge-info">任务已发布</span>'
+            task_published = '<span class="badge badge-outline badge-sm badge-info">任务已发布</span>'
             self.assertContains(plan, task_published, count=1, html=True)
             self.assertContains(plan, expired, count=1, html=True)
-            self.assertNotContains(plan, published, html=True)
+            self.assertNotContains(plan, "badge-soft")
             self.assertInHTML(
                 '<div class="flex flex-wrap items-center gap-1">'
-                '<span class="badge badge-soft badge-sm badge-success">已排班</span>'
-                '<span class="badge badge-soft badge-sm badge-info">排班已发布</span>'
+                '<span class="badge badge-outline badge-sm badge-success">已排班</span>'
+                '<span class="badge badge-outline badge-sm badge-info">排班已发布</span>'
                 f"{task_published}{expired}</div>",
                 plan.content.decode(),
             )
-            self.assertContains(plan, '<span class="badge badge-soft badge-sm text-base-content/70">暂无任务</span>', html=True)
+            self.assertContains(plan, '<span class="badge badge-outline badge-sm text-base-content/70">暂无任务</span>', html=True)
             details = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]), {"tab": "details"})
             self.assertContains(details, published, count=1, html=True)
             self.assertContains(details, expired, count=1, html=True)
@@ -166,6 +166,35 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertNotContains(response, "本人自主任务")
         second.executions.update(revoked_at=timezone.now())
         self.assertNotContains(self.client.get(url), second.title)
+
+    def test_coach_sees_only_historically_assigned_competitors_personal_tasks(self):
+        official = self.task(assign_all=False, competitors=[self.student.pk])
+        own_date, later_date = official.planned_date, self.plan.end_date
+        visible = PersonalTrainingTask.objects.create(
+            training_plan=self.plan, user=self.student, date=own_date, title="曾负责选手自练",
+        )
+        PersonalTrainingTask.objects.create(
+            training_plan=self.plan, user=self.student, date=later_date, title="休息日单独自练",
+        )
+        PersonalTrainingTask.objects.create(
+            training_plan=self.plan, user=self.student2, date=own_date, title="未负责选手自练",
+        )
+        official.schedule_slot.coaches.set([self.other])
+        board_url = reverse("training:my_training")
+        self.client.force_login(self.coach)
+        response = self.client.get(board_url, {"date": own_date})
+        self.assertContains(response, "教练视图")
+        self.assertContains(response, visible.title)
+        self.assertContains(response, f"添加人：{self.student.display_name}")
+        self.assertNotContains(response, "未负责选手自练")
+        self.assertNotContains(response, "休息日单独自练")
+        self.assertContains(self.client.get(board_url, {"date": later_date}), "休息日单独自练")
+        self.assertContains(self.client.get(board_url, {"scope": "week"}), "休息日单独自练")
+        plan_response = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
+        self.assertContains(plan_response, f"添加人：{self.student.display_name}")
+        self.assertNotContains(plan_response, "未负责选手自练")
+        self.client.force_login(self.other)
+        self.assertNotContains(self.client.get(board_url, {"date": own_date}), visible.title)
 
     def test_coach_sees_current_responsibility_and_allowed_execution_summary(self):
         morning = self.task(title="上午负责")

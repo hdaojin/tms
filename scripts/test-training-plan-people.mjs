@@ -193,36 +193,84 @@ test("同名区分备注无效的候选人不可选", async () => {
   assert.equal(eligible.disabled, false);
 });
 
-test("日期名单全选只勾选可用选手，换日刷新后仍可取消全选", () => {
-  const code = readFileSync(new URL("../static/js/training-participation-roster.js", import.meta.url), "utf8");
+test("日期名单实时统计预选、手动勾选、批量选择及换日后的选手人数", () => {
+  const code = readFileSync(
+    new URL("../static/js/training-participation-roster.js", import.meta.url),
+    "utf8",
+  );
   const events = {};
-  const eligible = { checked: false };
-  const blocked = { checked: false };
+  const first = { checked: true };
+  const second = { checked: false };
+  const blocked = { checked: false, disabled: true };
   const empty = { checked: true };
+  let candidates = [first, second, blocked];
+  let status = { hidden: true, textContent: "" };
   const form = {
     querySelectorAll(selector) {
+      if (selector === "[data-roster-select]") return buttons;
+      const eligible = candidates.filter((candidate) => !candidate.disabled);
+      if (selector === 'input[name="users"]:checked:not(:disabled)') {
+        return eligible.filter((candidate) => candidate.checked);
+      }
       assert.equal(selector, 'input[name="users"]:not(:disabled)');
-      return [eligible];
+      return eligible;
     },
-    querySelector: () => empty,
+    querySelector(selector) {
+      return selector === "#participation-roster-count" ? status : empty;
+    },
   };
-  const button = { hidden: true, dataset: { rosterSelect: "all" }, closest: () => form };
+  const button = {
+    hidden: true,
+    dataset: { rosterSelect: "all" },
+    closest: () => form,
+  };
   let buttons = [button];
   const click = (target) => events.click({ target: { closest: () => target } });
+  const change = (candidate, checked) => {
+    candidate.checked = checked;
+    events.change({ target: { name: "users", checked, closest: () => form } });
+  };
   vm.runInNewContext(code, {
     document: {
-      querySelectorAll: () => buttons,
-      addEventListener: (name, handler) => { events[name] = handler; },
-      body: { addEventListener: (name, handler) => { events[name] = handler; } },
+      querySelectorAll: () => [form],
+      addEventListener: (name, handler) => {
+        events[name] = handler;
+      },
+      body: {
+        addEventListener: (name, handler) => {
+          events[name] = handler;
+        },
+      },
     },
   });
   assert.equal(button.hidden, false);
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, "已选择 1 位选手");
+  change(first, false);
+  assert.equal(status.textContent, "已选择 0 位选手");
+  change(second, true);
+  assert.equal(status.textContent, "已选择 1 位选手");
+  empty.checked = true;
   click(button);
-  assert.deepEqual([eligible.checked, blocked.checked, empty.checked], [true, false, false]);
-  const clear = { hidden: true, dataset: { rosterSelect: "none" }, closest: () => form };
+  assert.deepEqual(
+    [first.checked, second.checked, blocked.checked, empty.checked],
+    [true, true, false, false],
+  );
+  assert.equal(status.textContent, "已选择 2 位选手");
+  const clear = {
+    hidden: true,
+    dataset: { rosterSelect: "none" },
+    closest: () => form,
+  };
+  const next = { checked: true };
+  candidates = [next];
+  status = { hidden: true, textContent: "" };
   buttons = [clear];
   events["htmx:afterSwap"]();
   assert.equal(clear.hidden, false);
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, "已选择 1 位选手");
   click(clear);
-  assert.deepEqual([eligible.checked, empty.checked], [false, false]);
+  assert.deepEqual([next.checked, empty.checked], [false, false]);
+  assert.equal(status.textContent, "已选择 0 位选手");
 });

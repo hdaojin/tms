@@ -9,7 +9,7 @@
   </div>
   <p class="text-sm text-base-content/70">新增成员从今天起参加，系统会一次补分配尚未开始的后续任务。退出从当天生效，已开始的任务和执行记录保留。</p>
   {% if participant_error %}<p class="alert alert-error" role="alert">{{ participant_error }}</p>{% endif %}
-  {% if participant_success %}<p class="alert alert-success" role="status">{{ participant_success }}</p>{% endif %}
   {% include "components/list_filter_toolbar.html" %}
   <div id="list-results" class="mt-4">{% include "training/partials/plan_participant_results.html" %}</div>
 </div></section>
+{% if messages_oob %}{% include "partials/messages.html" %}{% endif %}

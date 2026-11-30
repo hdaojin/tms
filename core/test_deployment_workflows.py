@@ -278,36 +278,180 @@ bash "$entry" --help
 ''')
 
 
-@pytest.mark.parametrize("skip_backup", [False, True])
-def test_apply_backup_is_default_and_can_be_explicitly_skipped(skip_backup):
-    with patch.dict(os.environ, {"TMS_TEST_SKIP_BACKUP": str(int(skip_backup))}):
+@pytest.mark.parametrize(
+    "scenario",
+    ["default", "skip", "skip-migration", "skip-ai", "backup-failure", "stop-failure", "migration-failure"],
+)
+def test_apply_database_backup_workflow(scenario):
+    with patch.dict(os.environ, {"TMS_BACKUP_SCENARIO": scenario}):
         result = bash_run('''
 set -Eeuo pipefail
 work="$(mktemp -d)"
-trap 'rm -f "$work/tms.env" "$work/migrate.env"; rmdir "$work/current" "$work"' EXIT
+trap '[[ ! -e "$work/migration-pending" ]] || printf "MIGRATION_PENDING\\n";
+    [[ ! -e "$work/maintenance.flag" ]] || printf "MAINTENANCE\\n";
+    rm -f "$work"/{tms.env,migrate.env,deploy.lock,maintenance.flag,migration-pending} \\
+        "$work/candidate/ai/management/commands/migrate_ai_app_label.py";
+    rmdir -p "$work/candidate/ai/management/commands" 2>/dev/null || true;
+    rmdir "$work/current" "$work"' EXIT
 source <(sed -e "s|^readonly ROOT_DIR=.*|readonly ROOT_DIR=\\"$work\\"|" \\
     -e "s|^readonly ENV_DIR=.*|readonly ENV_DIR=\\"$work\\"|" \\
+    -e "s|^readonly STATE_DIR=.*|readonly STATE_DIR=\\"$work\\"|" \\
     -e 's/\\[\\[ -L /[[ -d /g' "$1")
 # Use a directory fixture: Git Bash cannot reliably create native symlinks.
-mkdir "$work/current"
+mkdir -p "$work/current" "$work/candidate/ai/management/commands"
 touch "$work/tms.env" "$work/migrate.env"
+if [[ "$TMS_BACKUP_SCENARIO" == skip-ai ]]; then
+    touch "$work/candidate/$AI_RENAME_COMMAND"
+fi
 require_root() { :; }
 safe_source_config() { :; }
 require_installed_layout() { :; }
 require_cmd() { :; }
-load_plan() { FIRST_INSTALL=0; SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; }
+flock() { :; }
+load_plan() {
+    FIRST_INSTALL=0; SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    RELEASE_DIR="$work/candidate"; RELEASE_ID=candidate
+}
 check_external_certificate() { :; }
 df() { printf 'Filesystem Available\\nmock 2097152\\n'; }
 awk() { command awk 'NR==2 {print $2}'; }
-backup_current() { printf 'BACKUP_CALLED\\n'; }
-install_service_and_caddy() { printf 'CONTINUED\\n'; exit 0; }
+verify_backup_database_target() { :; }
+systemctl() {
+    case "$1" in
+        show) printf 'loaded\\n' ;;
+        stop)
+            [[ -e "$MAINTENANCE_FLAG" && "$2" == tms-training-log-worker.service && "$3" == tms.service ]]
+            printf 'STOP\\n'
+            [[ "$TMS_BACKUP_SCENARIO" != stop-failure ]] ;;
+        start) printf 'START_OLD\\n' ;;
+        *) return 1 ;;
+    esac
+}
+local_healthcheck() { :; }
+backup_current() { printf 'BACKUP\\n'; [[ "$TMS_BACKUP_SCENARIO" != backup-failure ]]; }
+install_service_and_caddy() {
+    printf 'INSTALL\\n'
+    [[ "$TMS_BACKUP_SCENARIO" == migration-failure ]] || exit 0
+}
+install() { touch "$MIGRATION_PENDING"; }
+env_run_as_app() {
+    case "$4" in
+        showmigrations)
+            if [[ "$TMS_BACKUP_SCENARIO" == *migration* ]]; then printf '[ ] core.0001_initial\\n'; fi ;;
+        migrate_ai_app_label) printf 'TMS_AI_RENAME_REQUIRED\\n' ;;
+        migrate)
+            [[ -e "$MIGRATION_PENDING" ]]
+            printf 'MIGRATE\\n'
+            return 1 ;;
+        *) return 1 ;;
+    esac
+}
 args=()
-[[ "$TMS_TEST_SKIP_BACKUP" == 0 ]] || args+=(--skip-backup)
+[[ "$TMS_BACKUP_SCENARIO" != skip* ]] || args+=(--skip-backup)
 cmd_apply plan-test --confirm-sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "${args[@]}"
+''', check=False)
+    expected_events = {
+        "default": ["STOP", "BACKUP", "INSTALL", "MAINTENANCE"],
+        "skip": ["STOP", "INSTALL", "MAINTENANCE"],
+        "skip-migration": [],
+        "skip-ai": ["TMS_AI_RENAME_REQUIRED"],
+        "backup-failure": ["STOP", "BACKUP", "START_OLD"],
+        "stop-failure": ["STOP", "START_OLD"],
+        "migration-failure": ["STOP", "BACKUP", "INSTALL", "MIGRATE", "MIGRATION_PENDING", "MAINTENANCE"],
+    }
+    assert result.stdout.splitlines() == expected_events[scenario], result.stderr
+    assert (result.returncode == 0) == (scenario in {"default", "skip"})
+    if scenario in {"skip-migration", "skip-ai"}:
+        assert "不能使用 --skip-backup" in result.stderr
+
+
+@pytest.mark.parametrize("archive_valid", [True, False])
+def test_database_backup_publishes_only_verified_archives(archive_valid):
+    with patch.dict(os.environ, {"TMS_BACKUP_ARCHIVE_VALID": str(int(archive_valid))}):
+        bash_run('''
+set -Eeuo pipefail
+work="$(mktemp -d)"
+trap 'rm -f "$work/.tms-release-sha" "$work"/postgres-*/{database/tms.dump,metadata/backup-info.txt,SHA256SUMS};
+    rmdir "$work"/postgres-*/{database,metadata} "$work"/postgres-* 2>/dev/null || true;
+    rmdir "$work"' EXIT
+source <(sed "s|^readonly BACKUP_DIR=.*|readonly BACKUP_DIR=\\"$work\\"|" "$1")
+printf '%040d\\n' 0 >"$work/.tms-release-sha"
+RELEASE_ID=next-release
+stat() { printf 'root:700\\n'; }
+df() { printf 'Filesystem Blocks Used Available\\nmock 2097152 0 2097152\\n'; }
+runuser() {
+    case "$4" in
+        psql) printf '1024|tms_migrator\\n' ;;
+        pg_dump) printf 'archive\\n' ;;
+        *) return 1 ;;
+    esac
+}
+pg_restore() { [[ "$1" == --list && "$TMS_BACKUP_ARCHIVE_VALID" == 1 ]]; }
+if backup_current "$work"; then
+    [[ "$TMS_BACKUP_ARCHIVE_VALID" == 1 ]]
+    matches=("$work"/postgres-*)
+    [[ "${#matches[@]}" -eq 1 ]]
+    (cd "${matches[0]}"
+        sha256sum -c SHA256SUMS
+        grep -Fx 'backup_kind=database' metadata/backup-info.txt
+        grep -Fx 'backup_db_owner=tms_migrator' metadata/backup-info.txt
+        grep -Fx 'target_release=next-release' metadata/backup-info.txt)
+else
+    [[ "$TMS_BACKUP_ARCHIVE_VALID" == 0 ]]
+    shopt -s nullglob dotglob
+    matches=("$work"/*)
+    [[ "${matches[*]}" == "$work/.tms-release-sha" ]]
+fi
 ''')
-    assert ("BACKUP_CALLED" in result.stdout) is not skip_backup
-    assert "CONTINUED" in result.stdout
-    assert ("本次升级不创建备份" in result.stderr) is skip_backup
+
+
+def test_rollback_rejects_interrupted_database_migration():
+    result = bash_run('''
+set -Eeuo pipefail
+work="$(mktemp -d)"
+trap 'rm -f "$work"/{deploy.lock,migration-pending}; rmdir "$work"' EXIT
+source <(sed "s|^readonly STATE_DIR=.*|readonly STATE_DIR=\\"$work\\"|" "$1")
+require_root() { :; }
+require_root_owned_file() { :; }
+safe_source_config() { :; }
+require_cmd() { :; }
+flock() { :; }
+touch "$MIGRATION_PENDING"
+cmd_rollback --to release
+''', check=False)
+    assert result.returncode != 0
+    assert "上次发布可能已修改数据库" in result.stderr
+
+
+@pytest.mark.parametrize("kind", ["database", "legacy"])
+def test_restore_previews_database_and_legacy_backups(kind):
+    with patch.dict(os.environ, {"TMS_BACKUP_KIND": kind}):
+        result = bash_run('''
+set -Eeuo pipefail
+work="$(mktemp -d)"
+trap 'rm -f "$work"/{database/tms.dump,metadata/backup-info.txt,SHA256SUMS};
+    rmdir "$work"/{database,metadata} "$work"' EXIT
+mkdir "$work"/{database,metadata}
+printf 'archive\\n' >"$work/database/tms.dump"
+printf 'backup_db_name=tms\\ndjango_db_user=tms_app\\n' >"$work/metadata/backup-info.txt"
+if [[ "$TMS_BACKUP_KIND" == database ]]; then
+    printf 'backup_kind=database\\nbackup_db_owner=tms_migrator\\n' >>"$work/metadata/backup-info.txt"
+fi
+(cd "$work"; sha256sum database/tms.dump metadata/backup-info.txt >SHA256SUMS)
+runuser() { [[ "$4" == psql ]] && printf '1\\n'; }
+psql() { exit 12; }
+pg_restore() { [[ "$1" == --list ]]; }
+createdb() { exit 10; }
+dropdb() { exit 11; }
+id() { :; }
+(source <(sed '/-eq 0 .*请使用 root 执行/d' "$(dirname "$1")/restore_tms.sh") \\
+    --backup "$work" --dry-run)
+''')
+    files = next(line for line in result.stdout.splitlines() if "恢复文件" in line)
+    code = next(line for line in result.stdout.splitlines() if "恢复源码快照" in line)
+    expected = "NO" if kind == "database" else "YES"
+    assert files.endswith(expected)
+    assert code.endswith(expected)
 
 
 def test_caddy_log_initialization_preserves_existing_content_and_other_logs():

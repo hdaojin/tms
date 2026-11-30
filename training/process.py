@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
@@ -12,28 +13,36 @@ from .models import (
     TaskExecution,
     TrainingAssignmentCoach,
     TrainingCoachFeedback,
+    TrainingPlan,
     TrainingProgress,
     TrainingProgressAttachment,
     TrainingProgressRevision,
     TrainingStateChange,
 )
+from .participation import competitors_for_date
 from .scheduling import privileged
 
 STATES = [("assigned", "未开始"), ("in_progress", "进行中"), ("completed", "已完成"), ("unfinished", "未完成")]
 
 
-def personal_tasks_for(user):
-    tasks = PersonalTrainingTask.objects.filter(deleted_at__isnull=True)
+def personal_tasks_for(user, *, coach_only=False):
+    tasks = PersonalTrainingTask.objects.filter(deleted_at__isnull=True).select_related("user")
     if not user.has_perm("training.view_personaltrainingtask"):
         return tasks.none()
-    if privileged(user):
+    if privileged(user) and not coach_only:
         return tasks
     history = TrainingAssignmentCoach.objects.filter(
         user=user,
         execution__user_id=OuterRef("user_id"),
         execution__training_task__training_plan_id=OuterRef("training_plan_id"),
     )
-    return tasks.annotate(_responsible=Exists(history)).filter(Q(user=user) | Q(_responsible=True))
+    if coach_only:
+        return tasks.filter(Exists(history)).exclude(user=user)
+    return tasks.filter(Q(user=user) | Exists(history))
+
+
+def is_personal_training_day(plan, user, day):
+    return plan.start_date <= day <= plan.end_date and user.pk in competitors_for_date(plan, day)
 
 
 def is_coach(user, target):
@@ -175,20 +184,25 @@ def save_personal_task(plan, user, values, *, task=None):
     permission = "training.change_personaltrainingtask" if task else "training.add_personaltrainingtask"
     if not user.has_perm(permission):
         raise PermissionDenied
+    if task is None:
+        # 名单和离班变更也先锁定选手，再锁定训练计划。
+        get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+    plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
     if task:
         task = PersonalTrainingTask.objects.select_for_update().get(pk=task.pk, training_plan=plan)
-        if not privileged(user) and task.user_id != user.pk:
+        if task.user_id != user.pk:
             raise PermissionDenied
         if task.deleted_at:
             raise ValidationError("已删除任务不能修改。")
     else:
-        if not plan.participants.filter(user=user, is_active=True).exists():
-            raise PermissionDenied
         task = PersonalTrainingTask(training_plan=plan, user=user)
+    previous_date = task.date
     for field in ("date", "period", "domain", "title", "description"):
         if field in values:
             setattr(task, field, values[field])
     task.full_clean()
+    if task.date != previous_date and not is_personal_training_day(plan, user, task.date):
+        raise PermissionDenied("只能在本人参与计划的日期安排自主任务。")
     task.save()
     if "skills" in values:
         skills = list(values["skills"])
@@ -201,8 +215,7 @@ def save_personal_task(plan, user, values, *, task=None):
 @transaction.atomic
 def delete_personal_task(task, user):
     task = lock_target(task)
-    if not user.has_perm("training.delete_personaltrainingtask") or not (privileged(user) or task.user_id == user.pk):
-        raise PermissionDenied
+    require_owner(user, task, "training.delete_personaltrainingtask")
     task.deleted_at, task.deleted_by = timezone.now(), user
     task.save(update_fields=["deleted_at", "deleted_by", "updated_at"])
 

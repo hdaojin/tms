@@ -32,6 +32,7 @@ readonly TRAINING_LOG_WORKER_COMMAND="training/management/commands/run_training_
 readonly AI_RENAME_COMMAND="ai/management/commands/migrate_ai_app_label.py"
 readonly MAINTENANCE_FLAG="${STATE_DIR}/maintenance.flag"
 readonly DEPLOY_STATE="${STATE_DIR}/current-deployment"
+readonly MIGRATION_PENDING="${STATE_DIR}/migration-pending"
 readonly UV_CACHE_DIR="/var/cache/tms/uv"
 readonly SWAP_FILE="/swapfile"
 readonly CERT_DIR="/etc/caddy/certs/tms"
@@ -126,7 +127,7 @@ usage() {
 inspect 严格只读。plan 只写入候选 release 和带哈希的计划记录。
 install-pdf-deps 在 Debian 上安装缺失的 PDF 系统库和中文字体。
 apply 与所有管理子命令都要求 root 权限。
-apply 默认完整备份；--skip-backup 仅跳过本次升级备份，不影响迁移和验收。
+apply 默认停写并备份 PostgreSQL；仅无需数据库迁移或 AI 转换时可使用 --skip-backup。
 EOF
 }
 
@@ -852,37 +853,87 @@ install_service_and_caddy() {
     fi
 }
 
-backup_current() {
-    [[ -L "${CURRENT_LINK}" ]] || return 0
-    local backup_script="${CURRENT_LINK}/scripts/backup_tms.sh"
-    [[ -x "${backup_script}" || -f "${backup_script}" ]] || die "当前 release 缺少 backup_tms.sh"
-    local before after latest source_kib database_kib required_kib free_kib current_release
-    current_release="$(readlink -f "${CURRENT_LINK}")"
-    source_kib="$(du -sk "${current_release}" "${PUBLIC_MEDIA_DIR}" "${PRIVATE_MEDIA_DIR}" | awk '{total += $1} END {print total + 0}')"
-    database_kib="$(runuser -u postgres -- psql --tuples-only --no-align --set=ON_ERROR_STOP=1 \
-        --dbname=postgres --command="SELECT pg_database_size('${TMS_DB_NAME}') / 1024")" || \
-        die "无法估算 PostgreSQL 备份空间。"
-    required_kib=$(( (source_kib + database_kib) * 12 / 10 + 524288 ))
+verify_backup_database_target() {
+    local env_file target name host port backup_port project="${CURRENT_LINK}"
+    backup_port="$(runuser -u postgres -- psql -XwAt --host=/var/run/postgresql --dbname=postgres --command='SHOW port')" ||
+        die "无法读取本机 PostgreSQL 端口。"
+    for env_file in "${RUNTIME_ENV}" "${MIGRATE_ENV}"; do
+        target="$(env_run_as_app "${env_file}" "${project}/.venv/bin/python" \
+            "${project}/manage.py" shell --no-imports -c \
+            'from django.conf import settings; db = settings.DATABASES["default"]; print("|".join(str(db[key] or "") for key in ("NAME", "HOST", "PORT")))')" ||
+            die "无法读取部署环境中的数据库目标。"
+        IFS='|' read -r name host port <<<"${target}"
+        [[ "${name}" == "${TMS_DB_NAME}" && "${port:-5432}" == "${backup_port}" ]] ||
+            die "部署环境中的数据库目标与本机备份目标不一致。"
+        case "${host}" in
+            ""|localhost|127.0.0.1|::1|/var/run/postgresql|/run/postgresql) ;;
+            *) die "部署环境未指向受支持的本机 PostgreSQL。" ;;
+        esac
+        project="${RELEASE_DIR}"
+    done
+}
+
+backup_current() (
+    umask 077
+    local current_release="$1" database_info database_kib database_owner required_kib free_kib
+    local stage backup_name dump source_sha
+    source_sha="$(<"${current_release}/.tms-release-sha")"
+    [[ "${source_sha}" =~ ^[0-9a-f]{40}$ ]] || die "当前 release 缺少有效的 SHA 标记。"
+    [[ "$(stat -c '%U:%a' "${BACKUP_DIR}")" == "root:700" && ! -L "${BACKUP_DIR}" ]] ||
+        die "数据库备份根目录必须是 root 所有、权限为 0700 的目录。"
+    database_info="$(runuser -u postgres -- psql -XwAt --host=/var/run/postgresql --set=ON_ERROR_STOP=1 \
+        --dbname=postgres --command="SELECT pg_database_size(oid) / 1024, pg_get_userbyid(datdba)
+            FROM pg_database WHERE datname = '${TMS_DB_NAME}'")" || die "无法读取 PostgreSQL 备份信息。"
+    IFS='|' read -r database_kib database_owner <<<"${database_info}"
+    [[ "${database_kib}" =~ ^[0-9]+$ && -n "${database_owner}" ]] || die "无法确定目标数据库大小或所有者。"
+    required_kib=$(( database_kib * 12 / 10 + 524288 ))
     free_kib="$(df -Pk "${BACKUP_DIR}" | awk 'NR==2 {print $4}')"
-    (( free_kib >= required_kib )) || \
+    [[ "${free_kib}" =~ ^[0-9]+$ ]] && (( free_kib >= required_kib )) || \
         die "备份空间不足：保守估算需要 ${required_kib} KiB，可用 ${free_kib} KiB。"
-    before="$(find "${BACKUP_DIR}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
-    set -a
-    # shellcheck disable=SC1090
-    source "${RUNTIME_ENV}"
-    set +a
-    PROJECT_DIR="${CURRENT_LINK}" BACKUP_ROOT="${BACKUP_DIR}" ENV_FILE="${RUNTIME_ENV}" \
-        APP_OS_USER="${TMS_APP_USER}" INCLUDE_GIT_BUNDLE=0 bash "${backup_script}"
-    after="$(find "${BACKUP_DIR}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
-    (( after > before )) || die "备份脚本未生成新的备份目录。"
-    latest="$(find "${BACKUP_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
-    [[ -f "${latest}/SHA256SUMS" ]] || die "最新备份缺少 SHA256SUMS：${latest}"
-    (cd "${latest}" && sha256sum -c SHA256SUMS >/dev/null) || die "备份完整性校验失败。"
-    local dump
-    dump="$(find "${latest}" -type f \( -name '*.dump' -o -name '*.backup' \) | head -n1)"
-    [[ -n "${dump}" ]] || die "备份中未找到 PostgreSQL custom dump。"
-    pg_restore --list "${dump}" >/dev/null || die "pg_restore 无法读取最新数据库归档。"
-    info "备份已验证：${latest}"
+
+    # The caller handles failure with an if statement, so each step checks its status.
+    stage="$(mktemp -d "${BACKUP_DIR}/.postgres-$(date -u '+%Y%m%dT%H%M%SZ')-XXXXXXXX")" ||
+        die "无法创建数据库备份暂存目录。"
+    trap 'rm -f -- "${stage}/database/${TMS_DB_NAME}.dump" "${stage}/metadata/backup-info.txt" "${stage}/SHA256SUMS";
+        rmdir -- "${stage}/database" "${stage}/metadata" "${stage}" 2>/dev/null || true' EXIT
+    backup_name="${stage##*/.}"
+    dump="database/${TMS_DB_NAME}.dump"
+    cd "${stage}" && mkdir database metadata || die "无法初始化数据库备份目录。"
+    runuser -u postgres -- pg_dump --host=/var/run/postgresql \
+        --no-password --format=custom --dbname="${TMS_DB_NAME}" >"${dump}" ||
+        die "PostgreSQL 导出失败。"
+    [[ -s "${dump}" ]] && pg_restore --list "${dump}" >/dev/null || die "无法读取 PostgreSQL 归档。"
+    printf 'backup_kind=database\nbackup_name=%s\ncreated_at=%s\nbackup_db_name=%s\nbackup_db_owner=%s\ndjango_db_user=%s\nproject_dir=%s\nsource_sha=%s\ntarget_release=%s\n' \
+        "${backup_name}" "$(date -u '+%FT%TZ')" "${TMS_DB_NAME}" "${database_owner}" "${TMS_DB_APP}" \
+        "${current_release}" "${source_sha}" "${RELEASE_ID}" >metadata/backup-info.txt ||
+        die "无法写入数据库备份元数据。"
+    sha256sum "${dump}" metadata/backup-info.txt >SHA256SUMS &&
+        sha256sum -c SHA256SUMS >/dev/null || die "数据库备份校验失败。"
+    mv -T -- "${stage}" "${BACKUP_DIR}/${backup_name}" || die "无法发布已验证的数据库备份。"
+    trap - EXIT
+    info "数据库备份已验证：${BACKUP_DIR}/${backup_name}"
+)
+
+stop_app_writers() {
+    local worker_state
+    worker_state="$(systemctl show -p LoadState --value tms-training-log-worker.service)" || return 1
+    if [[ "${worker_state}" != "not-found" ]]; then
+        systemctl stop tms-training-log-worker.service tms.service
+    else
+        systemctl stop tms.service
+    fi
+}
+
+resume_previous_after_preflight_failure() {
+    local previous="$1" already_in_maintenance="$2"
+    if (( already_in_maintenance )) || [[ -e "${MIGRATION_PENDING}" ]]; then
+        warn "保留原维护状态，请核对数据库和当前发布。"
+    elif systemctl start tms.service && local_healthcheck && check_training_log_worker "${previous}"; then
+        rm -f "${MAINTENANCE_FLAG}"
+        warn "旧版本服务已恢复。"
+    else
+        warn "旧版本服务恢复检查失败，已保留维护状态。"
+    fi
 }
 
 atomic_switch() {
@@ -963,20 +1014,25 @@ cmd_apply() {
     done
     safe_source_config
     require_installed_layout
-    for command in awk bash caddy curl df du find findmnt getent grep install ln mv \
-        openssl pg_restore psql readlink runuser sed sha256sum ss stat systemctl systemd-analyze useradd; do
+    for command in awk bash caddy curl df findmnt flock getent grep install ln mktemp mv \
+        openssl psql readlink runuser sed sha256sum ss stat systemctl systemd-analyze useradd; do
         require_cmd "${command}"
     done
+    exec 9>"${STATE_DIR}/deploy.lock"
+    flock -n 9 || die "已有部署或回滚正在执行。"
     load_plan "${plan_id}"
     check_external_certificate
     [[ "${confirm_sha}" == "${SHA}" && "${confirm_sha}" =~ ^[0-9a-f]{40}$ ]] || die "确认 SHA 与计划不一致。"
-    local free_kib previous="" migration_count=0 migrations_applied=0
+    local free_kib previous="" migration_count=0 migrations_applied=0 already_in_maintenance=0
     free_kib="$(df -Pk "${ROOT_DIR}" | awk 'NR==2 {print $4}')"
     (( free_kib >= 1048576 )) || die "可用空间少于 1 GiB；拒绝 apply。"
     [[ -L "${CURRENT_LINK}" ]] && previous="$(readlink -f "${CURRENT_LINK}")"
+    [[ ! -e "${MAINTENANCE_FLAG}" ]] || already_in_maintenance=1
+    [[ ! -e "${MIGRATION_PENDING}" ]] || migrations_applied=1
 
     if [[ "${FIRST_INSTALL}" == "1" ]]; then
         [[ -z "${previous}" ]] || die "--first-install 计划不能用于已有部署。"
+        skip_backup=0
         ensure_swap
         ensure_accounts_and_dirs
         secure_release_permissions "${RELEASE_DIR}"
@@ -987,15 +1043,9 @@ cmd_apply() {
     else
         [[ -n "${previous}" ]] || die "当前不存在 release；请重新 plan --first-install。"
         [[ -f "${RUNTIME_ENV}" && -f "${MIGRATE_ENV}" ]] || die "生产环境文件不完整。"
-        if (( skip_backup )); then
-            warn "已显式指定 --skip-backup：本次升级不创建备份。"
-        else
-            backup_current
-        fi
-        install_service_and_caddy
     fi
 
-    local migration_output ai_preflight="" ai_rename_needed=0
+    local migration_output ai_preflight="" ai_rename_needed=0 ai_key_setting=""
     if [[ -f "${RELEASE_DIR}/${AI_RENAME_COMMAND}" ]]; then
         # 候选 release 在 plan 阶段已收紧为 root:tms，部署用户无权访问其 .venv；
         # apply 阶段的只读预检改用服务账号与运行期环境（含 AI 凭据密钥）。
@@ -1006,39 +1056,65 @@ cmd_apply() {
             ai_rename_needed=1
         fi
     fi
-    if (( ai_rename_needed )); then
-        local ai_key_setting
-        ai_key_setting="$(grep '^AI_MODEL_ENCRYPTION_KEY=.' "${RUNTIME_ENV}")"
+    if (( ! ai_rename_needed )); then
+        migration_output="$(env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" \
+            "${RELEASE_DIR}/manage.py" showmigrations --plan)" || die "无法读取待执行迁移。"
+        migration_count="$(grep -c '^\[ \]' <<<"${migration_output}" || true)"
+    fi
+
+    if [[ "${FIRST_INSTALL}" != "1" ]]; then
+        if (( skip_backup )); then
+            (( migration_count == 0 && ai_rename_needed == 0 && migrations_applied == 0 )) ||
+                die "存在待执行迁移、AI APP 转换或未完成的迁移发布；不能使用 --skip-backup。"
+            warn "已显式指定 --skip-backup：本次升级不创建备份。"
+        else
+            for command in pg_dump pg_restore; do require_cmd "${command}"; done
+            verify_backup_database_target
+        fi
+        if (( ai_rename_needed )); then
+            ai_key_setting="$(grep '^AI_MODEL_ENCRYPTION_KEY=.' "${RUNTIME_ENV}")" ||
+                die "缺少 AI APP 转换所需的运行环境配置。"
+        fi
         : >"${MAINTENANCE_FLAG}"
         chmod 0644 "${MAINTENANCE_FLAG}"
-        systemctl stop tms-training-log-worker.service tms.service || die "未能停机，AI APP 转换已中止。"
+        if ! stop_app_writers; then
+            resume_previous_after_preflight_failure "${previous}" "${already_in_maintenance}"
+            die "未能停止 Web 和训练日志后台服务，已中止更新。"
+        fi
+        if (( ! skip_backup )) && ! backup_current "${previous}"; then
+            resume_previous_after_preflight_failure "${previous}" "${already_in_maintenance}"
+            die "数据库备份失败，已中止更新。"
+        fi
+        install_service_and_caddy
+    elif (( ai_rename_needed )); then
+        die "首次安装数据库不应需要 AI APP 原地转换。"
+    fi
+
+    if (( ai_rename_needed || migration_count > 0 )); then
+        # Keep the guard even if a migration commits and a later command fails.
+        [[ -e "${MIGRATION_PENDING}" ]] || install -m 0600 -o root -g root /dev/null "${MIGRATION_PENDING}"
+        migrations_applied=1
+    fi
+    if (( ai_rename_needed )); then
         env_run_as_app "${MIGRATE_ENV}" env "${ai_key_setting}" \
             "${RELEASE_DIR}/.venv/bin/python" "${RELEASE_DIR}/manage.py" migrate_ai_app_label --apply
         unset ai_key_setting
-        migrations_applied=1
         env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" "${RELEASE_DIR}/manage.py" \
             makemigrations --check --dry-run
     fi
-    if ! migration_output="$(env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" \
-        "${RELEASE_DIR}/manage.py" showmigrations --plan)"; then
-        die "无法读取待执行迁移。"
+    if (( ai_rename_needed || migration_count > 0 )); then
+        env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" "${RELEASE_DIR}/manage.py" migrate --noinput
     fi
-    migration_count="$(grep -c '^\[ \]' <<<"${migration_output}" || true)"
-    : >"${MAINTENANCE_FLAG}"
-    chmod 0644 "${MAINTENANCE_FLAG}"
-    systemctl stop tms.service || true
-    env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" "${RELEASE_DIR}/manage.py" migrate --noinput
-    (( migration_count > 0 )) && migrations_applied=1
     grant_runtime_database_permissions
     if [[ "${FIRST_INSTALL}" == "1" ]]; then
         env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" "${RELEASE_DIR}/manage.py" bootstrap_tms --dry-run
         env_run_as_app "${MIGRATE_ENV}" "${RELEASE_DIR}/.venv/bin/python" "${RELEASE_DIR}/manage.py" bootstrap_tms --yes
     fi
     atomic_switch "${RELEASE_DIR}"
-    systemctl start tms.service
-    if local_healthcheck && https_healthcheck && check_training_log_worker "${RELEASE_DIR}"; then
-        rm -f "${MAINTENANCE_FLAG}"
+    if systemctl start tms.service && local_healthcheck && https_healthcheck &&
+        check_training_log_worker "${RELEASE_DIR}"; then
         record_deploy_state "${RELEASE_ID}" "${SHA}" "${previous}" "${migrations_applied}"
+        rm -f "${MIGRATION_PENDING}" "${MAINTENANCE_FLAG}"
         heading "TMS_DEPLOYMENT_COMPLETE"
         printf 'release_id=%s\nsha=%s\nmigrations_applied=%s\n' "${RELEASE_ID}" "${SHA}" "${migrations_applied}"
         return
@@ -1047,11 +1123,14 @@ cmd_apply() {
     if (( migrations_applied == 0 )) && [[ -n "${previous}" ]]; then
         warn "健康检查失败且未执行迁移；恢复上一 current 链接。"
         atomic_switch "${previous}"
-        systemctl restart tms.service
-        local_healthcheck || warn "恢复旧 release 后健康检查仍失败。"
-        rm -f "${MAINTENANCE_FLAG}"
+        if systemctl restart tms.service && local_healthcheck && check_training_log_worker "${previous}"; then
+            rm -f "${MAINTENANCE_FLAG}"
+        else
+            warn "恢复旧 release 后健康检查仍失败，已保留维护状态。"
+        fi
     else
         warn "健康检查失败且数据库迁移已经执行；保持维护状态，不自动回退代码或数据库。"
+        stop_app_writers || warn "未能停止验收失败的服务，请手工确认写入已停止。"
     fi
     die "部署验收失败。"
 }
@@ -1127,6 +1206,11 @@ cmd_rollback() {
     require_root_owned_file "$0"
     safe_source_config
     [[ "${1:-}" == "--to" && $# -eq 2 ]] || die "用法：tms-deploy rollback --to RELEASE_ID"
+    require_cmd flock
+    exec 9>"${STATE_DIR}/deploy.lock"
+    flock -n 9 || die "已有部署或回滚正在执行。"
+    [[ ! -e "${MIGRATION_PENDING}" ]] ||
+        die "上次发布可能已修改数据库；禁止代码回滚，请先核对迁移和备份。"
     local release_id="$2" target previous migrations="unknown"
     validate_release_id "${release_id}"
     target="${RELEASES_DIR}/${release_id}"
@@ -1137,9 +1221,12 @@ cmd_rollback() {
         [[ "$(stat -c '%U:%a' "${DEPLOY_STATE}")" == "root:600" ]] || die "部署状态文件权限异常。"
         # shellcheck disable=SC1090
         source "${DEPLOY_STATE}"
+        [[ "${RELEASE_ID:-}" == "${previous##*/}" && "${SHA:-}" == "$(<"${previous}/.tms-release-sha")" ]] ||
+            die "部署状态与当前 release 不一致；禁止代码回滚。"
         migrations="${MIGRATIONS_APPLIED:-unknown}"
     fi
     [[ "${migrations}" == "0" ]] || die "当前发布可能执行过数据库迁移；禁止自动代码回滚，请按手册前滚修复或完整恢复。"
+    [[ "${target}" == "${PREVIOUS_RELEASE:-}" ]] || die "只能回滚到已记录的上一版本。"
     : >"${MAINTENANCE_FLAG}"; chmod 0644 "${MAINTENANCE_FLAG}"
     systemctl stop tms.service
     atomic_switch "${target}"

@@ -216,13 +216,13 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
         except ValidationError as exc:
             return HttpResponse("；".join(exc.messages), status=400)
 
-    def participant_section(self, *, error="", success="", reset=False):
+    def participant_section(self, *, error="", reset=False):
         if reset:
             self.request.GET = QueryDict("")
         self.object_list = self.get_queryset()
         context = self.get_context_data()
         url = reverse("training:plan_members", args=[self.plan.pk])
-        context.update(participant_error=error, participant_success=success, list_filter_url=url)
+        context.update(participant_error=error, messages_oob=True, list_filter_url=url)
         context["list_filter_reset_url"] = url + ("?mode=add" if self.adding else "")
         response = render(self.request, "training/partials/plan_participant_section.html", context)
         if reset:
@@ -274,9 +274,9 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
                     "preview": preview, "plan": self.plan, "return_url": self.return_url(request.GET.urlencode()),
                 })
             confirm_members(actor=request.user, plan=self.plan, token=preview["token"])
-            if request.htmx:
-                return self.participant_section(success="已添加计划成员并更新后续任务分配。", reset=True)
             messages.success(request, "已添加计划成员并更新后续任务分配。")
+            if request.htmx:
+                return self.participant_section(reset=True)
             return redirect(reverse("training:plan_members", args=[self.plan.pk]) + "#participants")
         except ValidationError as exc:
             if request.htmx and request.POST.get("stage") == "select":
@@ -291,9 +291,9 @@ class PlanMemberRemoveView(PlanMembersView):
         try:
             preview = preview_members(actor=request.user, plan=self.plan, ids=[member.user_id], operation="remove")
             confirm_members(actor=request.user, plan=self.plan, token=preview["token"])
-            if request.htmx:
-                return self.participant_section(success="成员已退出，已更新后续任务分配。")
             messages.success(request, "成员已退出，已更新后续任务分配。")
+            if request.htmx:
+                return self.participant_section()
         except ValidationError as exc:
             if request.htmx:
                 return self.participant_section(error="；".join(exc.messages))

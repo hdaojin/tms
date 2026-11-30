@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth.views import PasswordChangeDoneView, PasswordChangeView
@@ -36,6 +37,7 @@ class AccountPasswordChangeView(TitleMixin, PasswordChangeView):
         if not form.is_valid():
             return self.form_invalid(form)
         update_session_auth_hash(request, form.user)
+        messages.success(request, "密码已修改，当前会话可以继续使用。")
         return redirect(self.get_success_url())
 
 
@@ -98,6 +100,7 @@ def password_reset_grant(request, grant_id):
         if isinstance(result, StyledSetPasswordForm):
             context.update(form=result, token=token)
         elif result is not None:
+            messages.success(request, "密码已重置，请使用新密码重新登录。")
             context["reset_done"] = True
     else:
         context["form"] = password_reset_form(grant_id)

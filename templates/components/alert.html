@@ -14,7 +14,7 @@ auto_dismiss 用于可自动关闭的浮动提示，需要同时设置 dismissib
   {% endif %}
   <div class="min-w-0">
     {% if title %}<div class="font-semibold">{{ title }}</div>{% endif %}
-    {% if message %}<div class="text-sm">{{ message }}</div>{% endif %}
+    {% if message %}<div class="text-sm" data-alert-message>{{ message }}</div>{% endif %}
   </div>
   {% if dismissible %}
     <button class="btn btn-ghost btn-xs" type="button" data-dismiss-alert aria-label="关闭">

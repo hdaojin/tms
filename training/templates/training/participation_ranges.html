@@ -103,7 +103,7 @@
           <button type="button" class="btn btn-ghost btn-sm" data-roster-select="none" hidden>取消全选</button>
         </div>
       {% endif %}
-      {% include "components/field.html" with field=form.users %}
+      {% include "components/field.html" with field=form.users label_status_id="participation-roster-count" %}
       {% if not form.fields.users.choices %}<p>所选区间没有可勾选的选手。</p>{% endif %}
       {% if form.blocked_users %}
         <p>以下选手在所选区间内无法全程参加</p>

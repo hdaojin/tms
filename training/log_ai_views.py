@@ -256,12 +256,9 @@ def completion_skill_search(request, cycle_id, day):
     return JsonResponse({"results": [{"id": row["id"], "label": row["name"]} for row in rows[:20]], "has_more": len(rows) > 20})
 
 
-def report_log_form_errors(request, *forms):
-    for form in forms:
-        for error in form.non_field_errors():
-            messages.error(request, error)
-        if any(field.errors for field in form.hidden_fields()):
-            messages.error(request, "草稿版本无效，请重新加载后再试。")
+def report_invalid_draft_version(request, form):
+    if any(field.errors for field in form.hidden_fields()):
+        messages.error(request, "草稿版本无效，请重新加载后再试。")
 
 
 @never_cache
@@ -308,8 +305,6 @@ def start(request):
         error = "请确认已设置进行中的当前训练周期。"
     if error:
         messages.error(request, error)
-    if selecting_history:
-        report_log_form_errors(request, form)
     return page(
         request,
         "log_ai_start",
@@ -589,7 +584,7 @@ def draft_page(request, pk=None, *, draft=None):
             reset_note = note_available and note_mode
     if error:
         messages.error(request, error)
-    report_log_form_errors(request, body_form, generation_form, image_form)
+    report_invalid_draft_version(request, body_form)
     if inline_edit:
         return render(
             request,

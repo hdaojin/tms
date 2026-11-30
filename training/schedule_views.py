@@ -227,16 +227,18 @@ def publish_plan(request, pk):
 
 
 def _success(request, plan, text):
-    if request.htmx:
-        return HttpResponse(f'<p class="alert alert-success">{text}</p>', headers={"HX-Trigger": "scheduleChanged"})
     messages.success(request, text)
+    if request.htmx:
+        response = django_render(request, "partials/messages.html", {"messages_oob": True})
+        response["HX-Trigger"] = "scheduleChanged"
+        return response
     return redirect("training:plan_detail", pk=plan.pk)
 
 
 def _error(request, plan, exc):
-    if request.htmx:
-        return render(request, "training/schedule_error.html", {"errors": exc.messages, "plan": plan})
     messages.error(request, "；".join(exc.messages))
+    if request.htmx:
+        return render(request, "training/schedule_error.html", {"plan": plan})
     return redirect("training:plan_detail", pk=plan.pk)
 
 
@@ -419,9 +421,11 @@ def edit_schedule(request, pk):
         except IntegrityError:
             error = "日期或时段发生冲突，请检查后重新提交。"
         else:
+            submitted = isinstance(result, TrainingScheduleChange)
             if request.htmx:
+                messages.success(request, "调整申请已提交，审批前原安排保持有效。" if submitted else "排班已保存。")
                 following = next_entry(request, plan, days[0], period=None if day_only else slots[0].period)
-                response = render(request, "training/schedule_saved.html", {"plan": plan, "next_day": following["day"] if following else None, "next_query": following["query"] if following else "", "submitted": isinstance(result, TrainingScheduleChange)})
+                response = render(request, "training/schedule_saved.html", {"plan": plan, "next_day": following["day"] if following else None, "next_query": following["query"] if following else ""})
                 response["HX-Trigger"] = "scheduleChanged"
                 moves_rows = any(
                     change["before"].get("date") != change["after"].get("date")
@@ -431,7 +435,7 @@ def edit_schedule(request, pk):
                 if moves_rows or len(days) != 1:
                     return response
                 return row_updates(request, response, plan, [slot.pk for slot in slots], [day.pk for day in days])
-            return _success(request, plan, "调整申请已提交，批准前原安排保持不变。" if isinstance(result, TrainingScheduleChange) else "排班已保存。")
+            return _success(request, plan, "调整申请已提交，批准前原安排保持不变。" if submitted else "排班已保存。")
     entry_filled = [service.was_filled(obj) for obj in [*editable_days, *slots]] if plan.schedule_published_at else []
     return render(
         request,
@@ -537,12 +541,12 @@ def day_task_edit(request, pk, day_id):
     return response
 
 
-def _render_day_tasks(request, plan, day_id, *, written_files=None, saved_message=""):
+def _render_day_tasks(request, plan, day_id, *, written_files=None, saved=False):
     day, rows = _day_task_rows(plan, day_id, request.user)
     editable = {str(row["slot"].pk): row for row in rows if row["editable"]}
     applying = request.POST.get("action") == "apply"
     selected = request.POST.getlist("targets") if applying else [request.POST.get("slot", "")]
-    bound = request.method == "POST" and not saved_message
+    bound = request.method == "POST" and not saved
     consultation_confirmed = bound and request.POST.get("consultation_confirmed") == "1"
     error = ""
     version = _day_task_version(rows)
@@ -612,15 +616,15 @@ def _render_day_tasks(request, plan, day_id, *, written_files=None, saved_messag
                     if any(isinstance(result, TrainingScheduleChange) for result in results)
                     else "任务已保存。"
                 )
+                messages.success(request, message)
                 if request.htmx:
-                    response = _render_day_tasks(request, plan, day_id, saved_message=message)
+                    response = _render_day_tasks(request, plan, day_id, saved=True)
                     response["HX-Trigger"] = "scheduleChanged"
                 else:
-                    messages.success(request, message)
                     response = redirect("training:day_task_edit", pk=plan.pk, day_id=day.pk)
                 return row_updates(request, response, plan, [int(key) for key in selected])
     return render(request, "training/day_task_edit.html", {
-        "plan": plan, "day": day, "rows": rows, "common": common, "error": error, "saved_message": saved_message,
+        "plan": plan, "day": day, "rows": rows, "common": common, "error": error,
         "has_existing": any(row["task"] for row in editable.values()),
         "common_approval_possible": any(row["approval_required"] for row in editable.values()),
         "common_consultation_confirmed": applying and consultation_confirmed,
@@ -689,6 +693,7 @@ def task_edit(request, slot_pk=None, pk=None):
                 url = reverse("training:publish_single_task", args=[slot.day.training_plan_id, task.pk])
                 return HttpResponse(headers={"HX-Redirect": url}) if request.htmx else redirect(url)
             if request.htmx:
+                messages.success(request, "任务已保存；只有已发布任务对选手可见。")
                 approval_required = service.task_edit_requires_approval(request.user, task)
                 form = SlotTaskForm(instance=task, slot=slot, approval_required=approval_required)
                 response = render(
@@ -704,7 +709,6 @@ def task_edit(request, slot_pk=None, pk=None):
                         "task": task,
                         "plan": slot.day.training_plan,
                         "is_fragment": True,
-                        "saved": True,
                         "editor_target": request.headers.get("HX-Target", "task-editor"),
                     },
                 )

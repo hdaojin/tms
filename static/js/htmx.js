@@ -19,7 +19,14 @@
     if (target) target.classList.remove("htmx-loading");
   });
 
-  document.body.addEventListener("htmx:responseError", function () {
-    window.dispatchEvent(new CustomEvent("tms:toast", { detail: { type: "error", message: "请求失败，请稍后重试。" } }));
+  function showRequestError(event) {
+    const message = event.detail?.xhr?.status === 403
+      ? "没有权限执行此操作。"
+      : "请求失败，请稍后重试。";
+    window.dispatchEvent(new CustomEvent("tms:toast", { detail: { type: "error", message } }));
+  }
+
+  ["htmx:responseError", "htmx:sendError", "htmx:timeout"].forEach(function (name) {
+    document.body.addEventListener(name, showRequestError);
   });
 })();

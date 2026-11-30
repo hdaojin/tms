@@ -13,7 +13,7 @@ case "${1:-}" in
   tms-update status [--json]
 
 plan 固定完整 SHA；apply 执行备份、迁移、切换和验收。
-apply 可显式使用 --skip-backup 跳过本次备份；默认仍完整备份。
+apply 默认停写并备份 PostgreSQL；仅无需数据库迁移或 AI 转换时可使用 --skip-backup。
 Python 依赖按新 release 的 uv.lock 同步；npm 产物随代码发布。
 首次安装请使用 tms-deploy plan --first-install。
 EOF

@@ -105,7 +105,7 @@ usage() {
   sudo ./restore_tms.sh --backup BACKUP_DIR [options]
 
 必要参数：
-  --backup DIR              backup_tms.sh 生成的某次完整备份目录
+  --backup DIR              部署数据库备份目录或 backup_tms.sh 生成的完整备份目录
 
 模式：
   --mode drill              恢复演练（默认）。数据库和文件恢复到隔离目标
@@ -497,7 +497,7 @@ fi
 
 [[ -d "${BACKUP_DIR}" ]] || die "备份目录不存在：${BACKUP_DIR}"
 [[ -f "${BACKUP_DIR}/metadata/backup-info.txt" ]] || \
-    die "缺少 metadata/backup-info.txt；这不是受支持的 TMS 完整备份目录"
+    die "缺少 metadata/backup-info.txt；无法识别 TMS 备份"
 [[ -f "${BACKUP_DIR}/SHA256SUMS" ]] || die "缺少 SHA256SUMS"
 
 # ==============================================================================
@@ -507,6 +507,8 @@ fi
 ORIGINAL_PROJECT_DIR="$(metadata_value project_dir)"
 ORIGINAL_DB="$(metadata_value backup_db_name)"
 ORIGINAL_DB_USER="$(metadata_value django_db_user)"
+ORIGINAL_DB_OWNER="$(metadata_value backup_db_owner)"
+BACKUP_KIND="$(metadata_value backup_kind)"
 ORIGINAL_MEDIA_ROOT="$(metadata_value media_root)"
 ORIGINAL_PRIVATE_MEDIA_ROOT="$(metadata_value private_media_root)"
 ORIGINAL_NOTES_ROOT="$(metadata_value notes_root)"
@@ -515,6 +517,12 @@ BACKUP_CREATED_AT="$(metadata_value created_at)"
 
 [[ -n "${ORIGINAL_DB}" ]] || die "backup-info.txt 中缺少 backup_db_name"
 [[ -n "${BACKUP_NAME}" ]] || BACKUP_NAME="$(basename "${BACKUP_DIR}")"
+if [[ "${BACKUP_KIND}" == "database" ]]; then
+    (( ! RESTORE_ENV && ! RESTORE_GLOBALS && ! SKIP_DB )) ||
+        die "部署数据库备份仅支持恢复数据库。"
+    SKIP_FILES=1
+    SKIP_CODE=1
+fi
 
 DB_DUMP="${BACKUP_DIR}/database/${ORIGINAL_DB}.dump"
 GLOBALS_SQL="${BACKUP_DIR}/database/postgres-globals.sql"
@@ -636,6 +644,11 @@ fi
 if [[ "${SKIP_DB}" -eq 0 ]]; then
     assert_safe_target_db "${TARGET_DB}"
 fi
+if [[ "${MODE}" == "production" && "${BACKUP_KIND}" == "database" ]]; then
+    [[ -n "${ORIGINAL_DB_OWNER}" && -n "${ORIGINAL_DB_USER}" ]] &&
+        role_exists "${ORIGINAL_DB_OWNER}" && role_exists "${ORIGINAL_DB_USER}" ||
+        die "缺少原数据库所有者或运行角色；请先按生产配置重建角色。"
+fi
 
 if [[ "${MODE}" == "drill" ]]; then
     assert_safe_destructive_dir "${RESTORE_ROOT}" "RESTORE_ROOT"
@@ -675,6 +688,8 @@ echo "目标数据库          : $([[ "${SKIP_DB}" -eq 1 ]] && echo '[skip]' || 
 
 if [[ "${MODE}" == "drill" ]]; then
     echo "目标数据库 owner    : ${TARGET_DB_OWNER}"
+elif [[ "${BACKUP_KIND}" == "database" ]]; then
+    echo "目标数据库 owner    : ${ORIGINAL_DB_OWNER}"
 fi
 
 echo "恢复 PostgreSQL globals: $([[ "${RESTORE_GLOBALS}" -eq 1 ]] && echo YES || echo NO)"
@@ -812,7 +827,15 @@ if [[ "${SKIP_DB}" -eq 0 ]]; then
             "${TARGET_DB}"
     else
         log "创建生产恢复数据库：${TARGET_DB}"
-        if [[ -n "${ORIGINAL_DB_USER}" ]] && role_exists "${ORIGINAL_DB_USER}"; then
+        if [[ "${BACKUP_KIND}" == "database" ]]; then
+            TARGET_DB_OWNER="${ORIGINAL_DB_OWNER}"
+            run_as_postgres createdb "${PG_ARGS[@]}" --template=template0 --owner="${TARGET_DB_OWNER}" "${TARGET_DB}"
+            run_as_postgres psql "${PG_ARGS[@]}" --dbname=postgres --no-psqlrc --no-password \
+                --set=ON_ERROR_STOP=1 --set=target_db="${TARGET_DB}" --set=app_role="${ORIGINAL_DB_USER}" <<'SQL'
+REVOKE ALL ON DATABASE :"target_db" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"target_db" TO :"app_role";
+SQL
+        elif [[ -n "${ORIGINAL_DB_USER}" ]] && role_exists "${ORIGINAL_DB_USER}"; then
             run_as_postgres createdb \
                 "${PG_ARGS[@]}" \
                 --template=template0 \

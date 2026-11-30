@@ -1,6 +1,6 @@
 {% comment %}
 统一字段组件。
-参数: field, show_label, show_help, show_errors, use_fancy_upload, wrapper_class。
+参数: field, show_label, show_help, show_errors, use_fancy_upload, wrapper_class, label_status_id。
 仅处理 Django BoundField 的展示，不承载业务判断。
 {% endcomment %}
 {% load form_extras %}
@@ -49,6 +49,7 @@
     {% if show_label|default:True %}
       <legend class="fieldset-legend">
         {{ field.label }}{% if field.field.required %}<span class="text-error">*</span>{% endif %}
+        {% if label_status_id %}<span id="{{ label_status_id }}" class="ms-3 font-normal" role="status" hidden></span>{% endif %}
       </legend>
     {% endif %}
     <div class="flex flex-wrap gap-4">

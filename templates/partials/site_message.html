@@ -1,0 +1,11 @@
+{% with title=None dismissible=True auto_dismiss=False extra_class="alert-horizontal shrink-0 wrap-anywhere" %}
+  {% if level == DEFAULT_MESSAGE_LEVELS.SUCCESS %}
+    {% include "components/alert.html" with variant_class="alert-success" icon="icon-[tabler--circle-check]" auto_dismiss=True %}
+  {% elif level >= DEFAULT_MESSAGE_LEVELS.ERROR %}
+    {% include "components/alert.html" with variant_class="alert-error" icon="icon-[tabler--alert-circle]" %}
+  {% elif level >= DEFAULT_MESSAGE_LEVELS.WARNING %}
+    {% include "components/alert.html" with variant_class="alert-warning" icon="icon-[tabler--alert-triangle]" %}
+  {% else %}
+    {% include "components/alert.html" with variant_class="alert-info" icon="icon-[tabler--info-circle]" auto_dismiss=True %}
+  {% endif %}
+{% endwith %}

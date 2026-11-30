@@ -577,6 +577,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         response = self.client.post(url, {"title": "只填标题"}, HTTP_HX_REQUEST="true")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "任务已保存；只有已发布任务对选手可见。")
+        self.assertContains(response, 'hx-swap-oob="beforeend"')
         self.assertNotContains(response, "<html")
         self.assertEqual(response.headers["HX-Trigger"], "scheduleChanged")
         self.assertEqual(TrainingTask.objects.get(title="只填标题").assign_all, True)

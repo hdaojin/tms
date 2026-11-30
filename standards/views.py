@@ -433,11 +433,12 @@ def skill_alias_add(request, pk):
             "standards/partials/skill_alias_result.html",
             {"alias_error": exc.message},
         )
-    response = render(
-        request,
-        "standards/partials/skill_alias_result.html",
-        {"alias_added": created, "skill": skill, "term": request.POST.get("term", "").strip()},
-    )
+    if created:
+        term = request.POST.get("term", "").strip()
+        messages.success(request, f"已将“{term}”登记为技能“{skill.name}”的别名，未创建重复技能。")
+    else:
+        messages.info(request, "该称谓已经属于此技能，无需重复登记。")
+    response = render(request, "partials/messages.html", {"messages_oob": True})
     response.headers["HX-Trigger"] = f'{{"skillAliasAdded":{{"skillId":{skill.pk}}}}}'
     return response
 

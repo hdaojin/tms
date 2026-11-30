@@ -5,7 +5,7 @@
     <p class="text-sm text-base-content/70">从所属训练周期中账号有效的教练添加。</p>
     <div class="flex flex-wrap gap-2">
       {% for item in current %}
-        <span class="badge badge-lg gap-2">{{ item.label }}{% if item.ineligible %}（不符合当前候选条件）{% endif %}
+        <span class="badge badge-outline badge-lg gap-2">{{ item.label }}{% if item.ineligible %}（不符合当前候选条件）{% endif %}
           <button type="button" aria-label="移除{{ item.label }}" data-modal-target="remove-{{ role }}-{{ item.user.pk }}">×</button>
         </span>
       {% empty %}<span class="text-sm text-base-content/60">尚未添加人员。</span>{% endfor %}

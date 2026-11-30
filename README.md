@@ -463,7 +463,7 @@ sudo tms-deploy manage bootstrap_tms --dry-run
 （内网 DNS-01 证书，由 acme.sh 续期并通知 Caddy）。acme.sh 初始化、权限和续期 hook 见部署手册第 12 节。
 日常代码更新可使用独立 `tms-update plan/apply/verify/status`；开发端依赖更新可运行
 `uv run --locked --no-sync scripts/update_dependencies.py all --dry-run`，详见手册第 13 节。
-升级默认完整备份；本次无需备份时，可在 `tms-deploy apply` 或 `tms-update apply` 后显式添加 `--skip-backup`，其余校验、迁移和验收照常执行。
+升级默认在停止 Web 和训练日志后台服务后备份 PostgreSQL 数据库。只有无需数据库迁移或 AI APP 转换，且没有未完成的迁移发布时，才可在 `tms-deploy apply` 或 `tms-update apply` 后显式添加 `--skip-backup`。媒体、笔记、运行配置和密钥由独立的系统级备份覆盖。
 
 奖惩账本升级会合并重名目录、转换条例分档，并将周期记录迁入统一账本。请在维护窗口使用默认备份流程，升级后核对记录数、已通过积分及旧附件入口。需要恢复合并前的目录和周期分工时，从升级前的数据库备份恢复。
 

@@ -118,27 +118,27 @@
     {% endif %}
   </section>
 
-  {% if not coach_view %}
-    {% if perms.training.view_personaltrainingtask or perms.training.add_personaltrainingtask %}
-      <section class="card card-border bg-base-100 shadow-sm">
-        <div class="card-body">
-          <h2 class="card-title">自主训练任务</h2>
-          {% if perms.training.view_personaltrainingtask %}
-            <ul class="space-y-2">
-              {% for task in personal_tasks %}
-                <li>{{ task.date|date:"Y-m-d" }}{% if task.domain %} · {{ task.domain.name }}{% endif %} · <a class="link" href="{{ task.training_url }}">{{ task.title }}</a> · {{ task.get_status_display }}</li>
-              {% empty %}<li>暂无自主任务。</li>{% endfor %}
-            </ul>
-          {% endif %}
-          {% if perms.training.add_personaltrainingtask %}
-            <div class="card-actions">
-              {% for plan in personal_plans %}
-                <a class="btn btn-sm" href="{% url 'training:personal_create' plan.pk %}?date={{ day|date:'Y-m-d' }}{% if scope %}&amp;scope={{ scope }}{% endif %}{% if plan_choices|length > 1 %}&amp;plan={{ plan.pk }}{% endif %}">添加自主任务</a>
-              {% endfor %}
-            </div>
-          {% endif %}
-        </div>
-      </section>
-    {% endif %}
+  {% if perms.training.view_personaltrainingtask or can_add_personal %}
+    <section class="card card-border bg-base-100 shadow-sm">
+      <div class="card-body">
+        <h2 class="card-title">自主训练任务</h2>
+        {% if perms.training.view_personaltrainingtask %}
+          <ul class="space-y-2">
+            {% for task in personal_tasks %}
+              <li>
+                {{ task.date|date:"Y-m-d" }}{% if task.domain %} · {{ task.domain.name }}{% endif %}
+                · <a class="link" href="{{ task.training_url }}">{{ task.title }}</a>
+                {% if coach_view %} · 添加人：{{ task.user.display_name }}{% endif %} · {{ task.get_status_display }}
+              </li>
+            {% empty %}<li>暂无自主任务。</li>{% endfor %}
+          </ul>
+        {% endif %}
+        {% if can_add_personal %}
+          <div class="card-actions">
+            <a class="btn btn-sm" href="{% url 'training:personal_create' selected_plan.pk %}?date={{ day|date:'Y-m-d' }}{% if scope %}&amp;scope={{ scope }}{% endif %}{% if show_history %}&amp;history=1{% endif %}{% if plan_choices|length > 1 %}&amp;plan={{ selected_plan.pk }}{% endif %}">添加自主任务</a>
+          </div>
+        {% endif %}
+      </div>
+    </section>
   {% endif %}
 {% endblock %}

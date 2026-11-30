@@ -1,4 +1,4 @@
-{% load static django_htmx %}
+{% load static %}
 <!doctype html>
 <html lang="zh-hans" data-theme="light">
   <head>
@@ -8,7 +8,21 @@
   </head>
   <body class="{% block body_class %}flex min-h-dvh flex-col overflow-x-hidden bg-base-100 text-base-content{% endblock %}" data-csrf-token="{{ csrf_token }}">
     {% block body %}{% endblock %}
-    {% htmx_script %}
+    {% include "partials/messages.html" %}
+    <template id="site-message-info">
+      {% include "partials/site_message.html" with level=DEFAULT_MESSAGE_LEVELS.INFO message=" " %}
+    </template>
+    <template id="site-message-success">
+      {% include "partials/site_message.html" with level=DEFAULT_MESSAGE_LEVELS.SUCCESS message=" " %}
+    </template>
+    <template id="site-message-warning">
+      {% include "partials/site_message.html" with level=DEFAULT_MESSAGE_LEVELS.WARNING message=" " %}
+    </template>
+    <template id="site-message-error">
+      {% include "partials/site_message.html" with level=DEFAULT_MESSAGE_LEVELS.ERROR message=" " %}
+    </template>
+    {% comment %}The django-htmx debug helper replaces the page on HTTP errors.{% endcomment %}
+    <script defer src="{% static 'django_htmx/htmx-2.min.js' %}"{% if csp_nonce %} nonce="{{ csp_nonce }}"{% endif %}></script>
     <script defer src="{% static 'js/alpine-components.js' %}"></script>
     <script defer src="{% static 'js/alpinejs.min.js' %}"></script>
     <script defer src="{% static 'js/htmx.js' %}"></script>

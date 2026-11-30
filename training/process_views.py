@@ -78,10 +78,10 @@ def personal_edit(request, plan_pk=None, pk=None):
     plan = task.training_plan if task else get_plan(request.user, plan_pk)
     permission = "training.change_personaltrainingtask" if task else "training.add_personaltrainingtask"
     if not request.user.has_perm(permission) or (
-        task and task.user_id != request.user.pk and not request.user.is_superuser
+        task and task.user_id != request.user.pk
     ):
         raise PermissionDenied
-    if not task and not plan.participants.filter(user=request.user, is_active=True).exists():
+    if not task and not plan.participants.filter(user=request.user).exists():
         raise PermissionDenied
     fixed_date = None
     breadcrumb_parents = None
@@ -95,9 +95,13 @@ def personal_edit(request, plan_pk=None, pk=None):
             raise Http404("无效的训练日期。") from exc
         if not plan.start_date <= fixed_date <= plan.end_date:
             raise Http404("自主任务日期必须位于计划周期内。")
+        if not process.is_personal_training_day(plan, request.user, fixed_date):
+            raise PermissionDenied("只能在本人参与计划的日期安排自主任务。")
         query = {"date": fixed_date.isoformat()}
         if (scope := request.GET.get("scope")) in ("week", "all"):
             query["scope"] = scope
+        if request.GET.get("history") == "1":
+            query["history"] = "1"
         if request.GET.get("plan") == str(plan.pk):
             query["plan"] = plan.pk
         query_string = urlencode(query)
@@ -192,10 +196,8 @@ def personal_detail(request, pk):
             "can_view_plan": can_view_plan,
             "own": own,
             "can_change_state": own and user.has_perm("training.change_personaltrainingtask"),
-            "can_edit_personal": user.has_perm("training.change_personaltrainingtask")
-            and (own or user.is_superuser),
-            "can_delete_personal": user.has_perm("training.delete_personaltrainingtask")
-            and (own or user.is_superuser),
+            "can_edit_personal": own and user.has_perm("training.change_personaltrainingtask"),
+            "can_delete_personal": own and user.has_perm("training.delete_personaltrainingtask"),
             "form": form,
             "error": error,
             "states": process.STATES,

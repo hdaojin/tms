@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from . import process, scheduling
+from . import participation_ranges, process, scheduling
 from .models import (
     PersonalTrainingTask,
     TrainingCycleMember,
@@ -352,12 +352,52 @@ class TrainingProcessTests(ProcessFixture, TestCase):
         self.assertRedirects(self.client.post(url, {"title": "第二项自主任务"}), return_url)
         self.assertEqual(PersonalTrainingTask.objects.filter(date=task.date).count(), 2)
         self.assertEqual(self.client.post(url.replace("2026-01-02", "2026-01-03"), {"title": "计划外"}).status_code, 404)
+        detail_url = reverse("training:personal_detail", args=[task.pk])
+        edit_url = reverse("training:personal_edit", args=[task.pk])
+        self.assertContains(self.client.get(detail_url), "编辑自主任务")
+        for viewer in (self.coach, self.admin):
+            with self.subTest(viewer=viewer):
+                self.client.force_login(viewer)
+                response = self.client.get(detail_url)
+                self.assertContains(response, f"添加人：{self.student.display_name}")
+                self.assertNotContains(response, "编辑自主任务")
+                self.assertNotContains(response, "删除自主任务")
+                self.assertEqual(self.client.get(edit_url).status_code, 403)
+                self.assertEqual(self.client.post(edit_url, {"title": "越权"}).status_code, 403)
+                self.assertEqual(self.client.post(detail_url, {"action": "delete"}).status_code, 403)
         self.client.force_login(self.coach)
         response = self.client.post(
-            reverse("training:personal_detail", args=[task.pk]),
+            detail_url,
             {"action": "feedback", "content": "建议复现"},
             HTTP_HX_REQUEST="true",
         )
         self.assertContains(response, "建议复现")
         self.client.force_login(self.other)
-        self.assertEqual(self.client.get(reverse("training:personal_detail", args=[task.pk])).status_code, 404)
+        self.assertEqual(self.client.get(detail_url).status_code, 404)
+
+    def test_personal_task_uses_dated_roster_and_preserves_existing_tasks(self):
+        day = self.plan.end_date
+        temporary = self.person("temporary", "competitor")
+        original = process.save_personal_task(self.plan, self.student, {"date": day, "title": "已有任务"})
+        _, token = participation_ranges.preview_adjustment(
+            self.admin, self.plan, start=day, end=day, ids=[temporary.pk], reason="休息日临时跟训",
+        )
+        participation_ranges.confirm_adjustment(self.admin, self.plan, token)
+        self.assertFalse(self.plan.participants.get(user=temporary).is_active)
+        board_url = reverse("training:my_training")
+        create_url = reverse("training:personal_create", args=[self.plan.pk])
+        fixed_url = f"{create_url}?date={day.isoformat()}"
+        self.client.force_login(temporary)
+        self.assertContains(self.client.get(board_url, {"date": day}), fixed_url)
+        self.assertRedirects(self.client.post(fixed_url, {"title": "临时选手自主训练"}), f"{board_url}?date={day}")
+        self.assertEqual(self.client.post(create_url, {"date": self.plan.start_date, "title": "其他日期"}).status_code, 403)
+
+        self.client.force_login(self.student)
+        response = self.client.get(board_url, {"date": day})
+        self.assertContains(response, original.title)
+        self.assertNotContains(response, "添加自主任务")
+        self.assertEqual(self.client.get(fixed_url).status_code, 403)
+        self.assertEqual(self.client.post(fixed_url, {"title": "不在当日名单"}).status_code, 403)
+        process.save_personal_task(self.plan, self.student, {"title": "继续维护已有任务"}, task=original)
+        with self.assertRaises(PermissionDenied):
+            process.save_personal_task(self.plan, temporary, {"date": self.plan.start_date}, task=PersonalTrainingTask.objects.get(user=temporary))
