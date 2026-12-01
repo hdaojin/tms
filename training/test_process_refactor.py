@@ -209,7 +209,7 @@ class TrainingProcessTests(ProcessFixture, TestCase):
         self.assertEqual(preview.status_code, 403)
         self.assertEqual(day.slots.filter(kind="pending").count(), 4)
 
-    def test_task_manager_has_no_definition_override_and_skill_exception_survives_lock(self):
+    def test_task_manager_has_no_definition_override_and_publisher_can_correct_skills(self):
         self.plan.task_managers.add(self.other)
         self.assertFalse(scheduling.can_fill(self.other, self.slot))
         task = self.task()
@@ -217,14 +217,10 @@ class TrainingProcessTests(ProcessFixture, TestCase):
             self.client.force_login(self.coach)
             url = reverse("training:task_skills", args=[task.pk])
             data = {"reason": "补正历史技能"}
-            self.assertContains(self.client.get(url), 'name="consultation_confirmed"')
+            self.assertNotContains(self.client.get(url), 'name="consultation_confirmed"')
             self.assertEqual(self.client.post(url, data).status_code, 302)
-            change = self.plan.schedule_changes.get()
-            self.assertEqual(change.status, "pending")
-            self.assertEqual(change.confirmations, [])
-            self.assertIsNone(change.consultation_confirmed_at)
-            scheduling.review_change(change, self.admin, approve=True)
-            self.assertTrue(task.change_records.filter(action="保存任务").exists())
+            self.assertFalse(self.plan.schedule_changes.exists())
+            self.assertTrue(task.change_records.filter(action="修正技能关联", reason=data["reason"]).exists())
 
     def test_multiple_feedback_authors_never_overwrite(self):
         task = self.task()
@@ -244,19 +240,20 @@ class TrainingProcessTests(ProcessFixture, TestCase):
         later = self.person("later", "competitor")
         self.assertFalse(task.executions.filter(user=later).exists())
 
-    def test_time_boundary_requires_review_but_allows_execution_progress_feedback(self):
+    def test_time_boundary_preserves_assignment_review_and_execution_progress_feedback(self):
         task = self.task()
         execution = task.executions.get(user=self.student)
         with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
             self.assertTrue(self.slot.is_locked)
-            with self.assertRaises(ValidationError):
-                scheduling.save_slot_task(self.slot, self.coach, {"title": "改写"}, task=task)
+            scheduling.save_slot_task(self.slot, self.coach, {"title": "改写"}, task=task)
             with self.assertRaises(ValidationError):
                 scheduling.assign_competitors(task, self.coach)
             with self.assertRaisesMessage(ValidationError, "撤回"):
                 scheduling.cancel_task(task, self.coach, "申请取消")
             task.refresh_from_db()
             self.assertEqual(task.status, "published")
+            self.assertEqual(task.title, "改写")
+            self.assertFalse(self.plan.schedule_changes.exists())
             process.change_state(execution, self.student, "completed")
             process.change_state(execution, self.student, "unfinished")
             progress = process.save_progress(execution, self.student, completed="配置完成", problems="待排错")

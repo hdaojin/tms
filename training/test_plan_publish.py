@@ -108,8 +108,10 @@ class PlanPublishTests(ProcessFixture, TestCase):
 
     def test_permissions_and_page_confirmation(self):
         self.draft("待发布任务")
-        self.slot.coaches.add(self.other)
         with self.assertRaises(PermissionDenied):
+            plan_publish.preview(self.plan, self.other)
+        self.slot.coaches.add(self.other)
+        with self.assertRaisesMessage(ValidationError, "没有待发布的任务草稿"):
             plan_publish.preview(self.plan, self.other)
         self.client.force_login(self.admin)
         url = reverse("training:publish_all_tasks", args=[self.plan.pk])
@@ -119,6 +121,32 @@ class PlanPublishTests(ProcessFixture, TestCase):
         response = self.client.post(url, {"token": preview.context["token"]})
         self.assertRedirects(response, reverse("training:plan_detail", args=[self.plan.pk]))
         self.assertTrue(self.plan.tasks.filter(status="published", title="待发布任务").exists())
+
+    def test_assigned_coach_bulk_publishes_only_own_drafts_and_rechecks_scope(self):
+        second_slot = self.other_slot()
+        another_coach_slot = self.other_slot("evening")
+        for slot in (self.slot, second_slot, another_coach_slot):
+            slot.coaches.add(self.other)
+        first = scheduling.save_slot_task(self.slot, self.other, {"title": "本人上午任务"})
+        second = scheduling.save_slot_task(second_slot, self.other, {"title": "本人下午任务"})
+        another = self.draft("他人创建任务", slot=another_coach_slot)
+        scheduling.save_slot_task(another_coach_slot, self.other, {"overview": "后来编辑"}, task=another)
+        self.client.force_login(self.other)
+        url = reverse("training:publish_all_tasks", args=[self.plan.pk])
+        self.assertContains(self.client.get(reverse("training:plan_detail", args=[self.plan.pk])), url)
+        preview = self.client.get(url)
+        self.assertEqual(preview.context["result"]["target_ids"], [first.pk, second.pk])
+        self.assertNotContains(preview, another.title)
+
+        second_slot.coaches.remove(self.other)
+        self.assertContains(self.client.post(url, {"token": preview.context["token"]}), "重新预览")
+        self.assertFalse(self.plan.tasks.filter(status="published").exists())
+
+        second_slot.coaches.add(self.other)
+        preview = self.client.get(url)
+        response = self.client.post(url, {"token": preview.context["token"]})
+        self.assertRedirects(response, reverse("training:plan_detail", args=[self.plan.pk]))
+        self.assertCountEqual(self.plan.tasks.filter(status="published").values_list("pk", flat=True), [first.pk, second.pk])
 
     def test_scheduler_can_publish_and_preview_reports_empty_assignment(self):
         self.draft("草稿任务")

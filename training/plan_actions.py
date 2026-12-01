@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 
-from . import entry_operations, plan_clear, plan_workbooks, scheduling
+from . import entry_operations, plan_clear, plan_publish, plan_workbooks, scheduling
 
 
 def _reason(check, *args, **kwargs):
@@ -50,13 +50,15 @@ def plan_actions(plan, user, return_query):
         elif not plan.schedule_days.filter(schedule_published_at__isnull=True).exists():
             reason = "没有待发布的排班日期。"
         actions.append(action("批量发布排班", "schedule_publish", reason=reason, description="预览并发布当前符合条件的日期。"))
-        if can_change_tasks:
-            reason = ""
-            if not plan.published_at:
-                reason = "请先发布训练计划。"
-            elif not plan.tasks.filter(status="draft").exists():
-                reason = "没有待发布的任务草稿。"
-            actions.append(action("批量发布任务", "publish_all_tasks", reason=reason, description="预览并发布当前符合条件的任务草稿。"))
+    drafts = plan_publish.batch_task_drafts(plan, user)
+    if drafts is not None:
+        reason = ""
+        if not plan.published_at:
+            reason = "请先发布训练计划。"
+        elif not drafts.exists():
+            reason = "没有待发布的任务草稿。"
+        description = "预览并发布当前符合条件的任务草稿。" if scheduler else "预览并发布本人创建且当前负责的任务草稿。"
+        actions.append(action("批量发布任务", "publish_all_tasks", reason=reason, description=description))
     if user.has_perm("training.view_trainingtask"):
         actions.append(action("导出 Excel", "plan_export", description="下载已发布的训练计划 Excel。", reason="" if has_published_days else "至少发布一天排班后才能导出。"))
     if scheduling.privileged(user):

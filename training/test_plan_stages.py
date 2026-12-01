@@ -132,7 +132,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.assertEqual(record.after["title"], "更新内容")
 
     def test_expired_task_needs_review_preserving_execution(self):
-        task = scheduling.save_slot_task(self.slot, self.coach, {"title": "原内容"}, publish=True)
+        task = scheduling.save_slot_task(self.slot, self.admin, {"title": "原内容"}, publish=True)
         execution = task.executions.get(user=self.student)
         self.publish_plan()
         change_state(execution, self.student, "in_progress")
@@ -197,7 +197,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
             swap_schedule(self.plan, self.coach, self.slot.day_id, self.plan.schedule_days.last().pk, ["morning"], True, "调班")
 
     def test_stale_request_does_not_overwrite_task(self):
-        task = scheduling.save_slot_task(self.slot, self.coach, {"title": "原内容"}, publish=True)
+        task = scheduling.save_slot_task(self.slot, self.admin, {"title": "原内容"}, publish=True)
         with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 3, tzinfo=dt_timezone.utc)):
             first = scheduling.save_slot_task(
                 self.slot, self.coach, {"title": "第一份", "reason": "补记"}, task=task, consultation_confirmed=True,
@@ -314,7 +314,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
 
     def test_designated_ordinary_approver_can_review_expired_task(self):
         self.plan.approvers.add(self.other)
-        task = scheduling.save_slot_task(self.slot, self.coach, {"title": "原任务"}, publish=True)
+        task = scheduling.save_slot_task(self.slot, self.admin, {"title": "原任务"}, publish=True)
         with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 3, tzinfo=dt_timezone.utc)):
             self.client.force_login(self.coach)
             url = reverse("training:task_edit", args=[task.pk])

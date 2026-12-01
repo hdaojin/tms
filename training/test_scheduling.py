@@ -335,8 +335,10 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         later_slot.save()
         later_slot.coaches.set([self.approver])
         task = service.save_slot_task(self.slot, self.scheduler, {"title": "共同任务", "overview": "原内容"}, publish=True)
-        later_task = service.save_slot_task(later_slot, self.scheduler, {"title": task.title}, publish=True)
+        later_task = service.save_slot_task(later_slot, self.admin, {"title": task.title}, publish=True)
         with patch("django.utils.timezone.now", return_value=later_slot.ends_at):
+            self.assertTrue(service.task_edit_requires_approval(self.scheduler, task))
+            service.save_slot_task(self.slot, self.scheduler, {"estimated_minutes": 20}, task=task)
             change = service.save_slot_task(
                 self.slot, self.scheduler, {"overview": "补记", "reason": "补充实际训练内容"}, task=task,
             )
@@ -353,6 +355,31 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
                 service.review_change(change, self.approver, approve=True, stage="final")
         later_task.refresh_from_db()
         self.assertEqual(later_task.overview, "原内容")
+
+    def test_publisher_can_edit_expired_shared_content_when_all_tasks_are_theirs(self):
+        self.ready(general=True)
+        later_slot = self.day.slots.get(period="afternoon")
+        later_slot.kind = "general"
+        later_slot.save()
+        later_slot.coaches.set([self.coach])
+        task = self.new_task(overview="原内容")
+        later_task = service.save_slot_task(later_slot, self.coach, {"title": task.title}, publish=True)
+        with patch("django.utils.timezone.now", return_value=later_slot.ends_at):
+            self.assertFalse(service.task_edit_requires_approval(self.coach, task))
+            service.save_slot_task(self.slot, self.coach, {"overview": "补记"}, task=task)
+        later_task.refresh_from_db()
+        self.assertEqual(later_task.overview, "补记")
+        self.assertFalse(self.plan.schedule_changes.exists())
+
+    def test_expired_task_without_publication_audit_still_requires_approval(self):
+        self.ready()
+        task = service.save_slot_task(self.slot, self.coach, {"title": "旧任务"})
+        type(task).objects.filter(pk=task.pk).update(status="published")
+        task.refresh_from_db()
+        with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
+            self.assertTrue(service.task_edit_requires_approval(self.coach, task))
+            with self.assertRaisesMessage(ValidationError, "请填写调整原因和实际执行情况"):
+                service.save_slot_task(self.slot, self.coach, {"title": "补改旧任务"}, task=task)
 
     def test_rejection_and_stale_approval_never_apply(self):
         self.ready()
@@ -831,8 +858,12 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         withdraw(self.plan, self.admin, token)
         task.refresh_from_db()
         self.assertEqual(task.status, "draft")
-        service.publish_slot_task(task, self.coach)
+        task = service.publish_slot_task(task, self.collaborator)
         self.assertEqual(ids, list(task.executions.values_list("pk", flat=True)))
+        with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
+            self.assertTrue(service.task_edit_requires_approval(self.coach, task))
+            self.assertFalse(service.task_edit_requires_approval(self.collaborator, task))
+            service.set_task_skills(task, self.collaborator, [])
         _, guard = withdrawal_state(self.plan, self.admin, "task", task.pk)
         withdraw(self.plan, self.admin, signing.dumps({"user": self.admin.pk, "plan": self.plan.pk, "level": "task", "task": task.pk, "reason": "修订", "guard": guard}, salt="training.withdraw"))
         _, guard = withdrawal_state(self.plan, self.admin, "schedule")
@@ -958,20 +989,16 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
 
         with patch("django.utils.timezone.now", return_value=self.slot.ends_at):
             response = self.client.get(url)
-            self.assertContains(response, 'name="consultation_confirmed"', count=2)
+            self.assertNotContains(response, 'name="consultation_confirmed"')
             data = {
                 "version": response.context["version"], "action": "apply", "targets": [self.slot.pk],
-                "overwrite": "on", "common-title": "补改上午", "common-reason": "补记实际执行情况",
+                "overwrite": "on", "common-title": "补改上午",
                 "common-full_task_form": "True",
             }
             self.assertRedirects(self.client.post(url, data), url)
             task.refresh_from_db()
-            self.assertEqual(task.title, "仅修改上午")
-            change = self.plan.schedule_changes.get()
-            self.assertEqual(change.confirmations, [])
-            service.review_change(change, self.approver, approve=True)
-            task.refresh_from_db()
             self.assertEqual(task.title, "补改上午")
+            self.assertFalse(self.plan.schedule_changes.exists())
 
     def test_day_task_editor_requires_common_coach_and_checks_early_separately(self):
         self.ready(general=True)

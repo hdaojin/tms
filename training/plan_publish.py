@@ -1,4 +1,4 @@
-"""单项及整份计划任务的发布预览和原子确认。"""
+"""任务的单条、批量发布预览和原子确认。"""
 
 import hashlib
 import json
@@ -12,20 +12,35 @@ from . import entry_operations, scheduling
 from .models import TaskExecution, TrainingPlan, TrainingScheduleDay, TrainingScheduleSlot
 
 
+def batch_task_drafts(plan, user):
+    if not user.has_perm("training.change_trainingtask"):
+        return None
+    drafts = plan.tasks.filter(status="draft")
+    if scheduling.can_schedule(user, plan):
+        return drafts
+    slots = user.training_schedule_slots.filter(
+        day__training_plan=plan, day__schedule_published_at__isnull=False,
+        is_configured=True, kind__in=scheduling.ACTIVE_KINDS,
+    ).exclude(kind=TrainingScheduleSlot.Kind.TECHNICAL, primary_domain__isnull=True)
+    if not slots.exists():
+        return None
+    return drafts.filter(created_by=user, schedule_slot__in=slots)
+
+
 @transaction.atomic
 def preview(plan, user, *, task_id=None, target_ids=None):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
-    if task_id is None and (not scheduling.can_schedule(user, plan) or not user.has_perm("training.change_trainingtask")):
+    drafts = batch_task_drafts(plan, user) if task_id is None else plan.tasks.filter(status="draft", pk=task_id)
+    if drafts is None:
         raise PermissionDenied
     if not plan.published_at:
         raise ValidationError("请先发布训练计划。")
-    drafts = plan.tasks.filter(status="draft").select_related("schedule_slot__day")
-    if task_id is not None:
-        drafts = drafts.filter(pk=task_id)
     if target_ids is not None:
         drafts = drafts.filter(pk__in=target_ids)
-    tasks = list(drafts.order_by("planned_date", "order", "pk"))
+    tasks = list(drafts.select_related("schedule_slot__day").order_by("planned_date", "order", "pk"))
     if not tasks:
+        if target_ids:
+            raise ValidationError("任务、排班或选手名单已经变化，请重新预览。")
         raise ValidationError("没有待发布的任务草稿。")
     rows = []
     for task in tasks:

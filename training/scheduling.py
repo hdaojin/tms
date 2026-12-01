@@ -32,6 +32,7 @@ SPECIAL_DOMAIN_KINDS = {
 SPECIAL_DOMAIN_CHOICES = [(choice, kind.label) for choice, kind in SPECIAL_DOMAIN_KINDS.items()]
 SPECIAL_DOMAIN_BY_KIND = {kind: choice for choice, kind in SPECIAL_DOMAIN_KINDS.items()}
 ACTIVE_KINDS = {SLOT_KIND.TECHNICAL, SLOT_KIND.GENERAL, SLOT_KIND.COMPREHENSIVE}
+TASK_PUBLISHED_ACTION = "发布任务"
 
 
 def privileged(user):
@@ -805,17 +806,31 @@ def shared_task_versions(tasks):
     ]
 
 
+def _task_change_requires_approval(user, task, *, is_locked):
+    if task.status == "draft" or not is_locked or privileged(user):
+        return False
+    if task.status != "published":
+        return True
+    publisher_id = task.change_records.filter(action=TASK_PUBLISHED_ACTION).order_by("-pk").values_list(
+        "actor_id", flat=True,
+    ).first()
+    return publisher_id != user.pk
+
+
 def task_edit_requires_approval(user, task, *, title=None):
     if not task or not task.schedule_slot_id or privileged(user):
         return False
-    if task.status == "published" and task.schedule_slot.is_locked:
+    if task.status == "published" and _task_change_requires_approval(user, task, is_locked=task.schedule_slot.is_locked):
         return True
     if title is not None and task.title != title:
         return False
     peers = matching_day_tasks(task.schedule_slot, task.title).exclude(pk=task.pk)
     if peers.filter(pk__lt=task.pk).exists():
         return False
-    return any(peer.schedule_slot.is_locked for peer in peers.filter(status="published").select_related("schedule_slot"))
+    return any(
+        _task_change_requires_approval(user, peer, is_locked=peer.schedule_slot.is_locked)
+        for peer in peers.filter(status="published").select_related("schedule_slot")
+    )
 
 
 @transaction.atomic
@@ -886,10 +901,13 @@ def save_slot_task(slot, user, values, *, task=None, _importing=False, publish=F
     if titles is not None:
         for peer in shared_peers:
             validate_subtask_change(peer, titles)
-    approved_change = _approved
-    _approved = _approved or task.status == "draft" or privileged(user)
-    shared_review = any(peer.schedule_slot.is_locked and peer.status == "published" for peer in shared_peers)
-    if (slot.is_locked and not _approved) or (shared_review and not privileged(user) and not approved_change):
+    direct = _approved or privileged(user)
+    slot_locked = slot.is_locked
+    task_review = not direct and _task_change_requires_approval(user, task, is_locked=slot_locked)
+    shared_review = not direct and any(
+        _task_change_requires_approval(user, peer, is_locked=peer.schedule_slot.is_locked) for peer in shared_peers
+    )
+    if task_review or shared_review:
         from .change_workflow import request_task_change
         if titles is not None:
             validate_subtask_change(task, titles)
@@ -897,6 +915,7 @@ def save_slot_task(slot, user, values, *, task=None, _importing=False, publish=F
             plan, slot, task if task.pk else None, user, values, publish,
             consultation_confirmed=consultation_confirmed, shared_tasks=shared_peers, written_files=written_files,
         )
+    _approved = direct or task.status == "draft" or slot_locked
     task._definition_approved = _approved
     before = task_snapshot(task) if task.pk else {}
     if titles is not None:
@@ -966,14 +985,14 @@ def set_task_skills(task, user, skill_ids, *, reason="", consultation_confirmed=
             task.schedule_slot, user, {"skills": skill_ids, "reason": reason}, task=task,
             consultation_confirmed=consultation_confirmed,
         )
-    direct = task.status == "draft" or privileged(user)
-    if task.schedule_slot_id and task.schedule_slot.is_locked and not direct:
+    slot_locked = bool(task.schedule_slot_id and task.schedule_slot.is_locked)
+    if _task_change_requires_approval(user, task, is_locked=slot_locked):
         from .change_workflow import request_task_change
         return request_task_change(
             plan, task.schedule_slot, task, user, {"skills": skill_ids, "reason": reason}, False,
             consultation_confirmed=consultation_confirmed,
         )
-    task._definition_approved = direct
+    task._definition_approved = task.status == "draft" or privileged(user) or slot_locked
     before = task_snapshot(task)
     _set_skills(task, skill_ids)
     task.save(update_fields=["updated_at"])
@@ -1082,7 +1101,7 @@ def publish_slot_task(task, user, *, _approved=False):
     )
     task.status = "published"
     task.save(update_fields=["status", "assign_all", "updated_at"])
-    audit(plan, user, "发布任务", task=task)
+    audit(plan, user, TASK_PUBLISHED_ACTION, task=task)
     return task
 
 
