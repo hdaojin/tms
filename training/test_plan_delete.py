@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from . import scheduling
 from .log_exemptions import ACTIONS
-from .models import TrainingChangeRecord, TrainingPlan, TrainingTask, TrainingTaskAttachment
+from .models import TrainingBoardPlan, TrainingChangeRecord, TrainingPlan, TrainingTask, TrainingTaskAttachment
 from .participation_ranges import ACTION as PARTICIPATION_RANGE_ACTION
 from .tests import TrainingFixtureMixin
 
@@ -105,6 +105,18 @@ class PlanDeleteTests(TrainingFixtureMixin, TestCase):
     def test_unclassified_withdrawal_remains_protected(self):
         scheduling.audit(self.plan, self.admin, "撤回发布")
         self.assertContains(self.client.get(self.url), "已有受保护的历史记录")
+
+    def test_draft_deletion_archives_board_authorization(self):
+        TrainingBoardPlan.objects.create(training_plan=self.plan, show_task_details=True)
+        record = scheduling.audit(self.plan, self.admin, "加入训练大屏", after={"show_task_details": True})
+        preview = self.client.get(self.url)
+        self.assertContains(preview, "保留 1 条训练大屏设置记录")
+        self.assertRedirects(self.client.post(self.url, {"token": preview.context["token"]}),
+                             reverse("training:plan_list"), fetch_redirect_response=False)
+        self.assertFalse(TrainingBoardPlan.objects.filter(training_plan_id=self.plan.pk).exists())
+        record.refresh_from_db()
+        self.assertEqual(record.deleted_plan["id"], self.plan.pk)
+        self.assertTrue(record.after["show_task_details"])
 
     def test_draft_deletion_preserves_log_exemption_history(self):
         self.member.first_name = "选手甲"

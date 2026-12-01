@@ -15,7 +15,6 @@ from . import log_ai_views
 app_name = "training"
 urlpatterns = [
     path("plans/<int:pk>/publish/", schedule_views.publish_plan, name="plan_publish"),
-    path("plans/<int:pk>/board/", schedule_views.set_board_listing, name="plan_board_listing"),
     path("plans/<int:pk>/publish-tasks/", entry_views.publish_all_tasks, name="publish_all_tasks"),
     path("plans/<int:pk>/publish-tasks/<int:task_id>/", entry_views.publish_all_tasks, name="publish_single_task"),
     path("plans/<int:pk>/clear/<str:action>/", entry_views.clear_plan, name="plan_clear"),

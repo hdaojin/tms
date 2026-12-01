@@ -10,9 +10,10 @@ from django.utils import timezone
 from accounts.models import UserProfile
 from core.navigation import get_section_items
 
+from . import scheduling
 from .models import (
-    PersonalTrainingTask, TaskExecution, TrainingBoardPlan, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingPlanParticipant,
-    TrainingTask, TrainingTaskAttachment, TrainingTaskCoach, TrainingTaskDomain,
+    PersonalTrainingTask, TaskExecution, TrainingBoardPlan, TrainingCycleMember, TrainingLog, TrainingPlan,
+    TrainingPlanParticipant, TrainingScheduleSlot, TrainingTask, TrainingTaskAttachment, TrainingTaskCoach, TrainingTaskDomain,
 )
 from .test_process_refactor import ProcessFixture
 
@@ -512,29 +513,90 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         response = self.client.get(reverse("training:task_detail", args=[task.pk]))
         self.assertContains(response, '<dt class="font-semibold">教练</dt><dd class="mt-1">全体</dd>', html=True)
 
-    def test_board_listing_uses_published_plan_detail_and_superuser_permission(self):
-        detail = reverse("training:plan_detail", args=[self.plan.pk])
-        url = reverse("training:plan_board_listing", args=[self.plan.pk])
-        self.client.force_login(self.coach)
-        self.assertNotContains(self.client.get(detail), "加入大屏")
-        self.assertEqual(self.client.post(url, {"action": "add"}).status_code, 403)
+    def board_edit_values(self, **overrides):
+        return {"title": self.plan.title, "objective": self.plan.objective, "schedulers": [self.coach.pk], **overrides}
 
+    def test_create_can_authorize_the_board_before_publication(self):
         self.client.force_login(self.admin)
-        self.assertEqual(self.client.get(url).status_code, 405)
-        self.assertContains(self.client.get(detail), "加入大屏")
-        self.assertRedirects(self.client.post(url, {"action": "add"}), detail, fetch_redirect_response=False)
-        self.client.post(url, {"action": "add"})
-        self.assertEqual(TrainingBoardPlan.objects.filter(training_plan=self.plan).count(), 1)
-        self.assertContains(self.client.get(detail), "移出大屏")
-        self.client.post(url, {"action": "remove"})
+        create = reverse("training:plan_create")
+        form = self.client.get(create).context["form"]
+        self.assertFalse(form["board_enabled"].value())
+        self.assertFalse(form["board_show_task_details"].value())
+        response = self.client.post(create, {
+            "training_cycle": self.cycle_obj.pk, "title": "新建预授权计划", "objective": "练习配置",
+            "start_date": self.plan.start_date.isoformat(), "end_date": self.plan.start_date.isoformat(),
+            "morning_start": "09:00", "morning_end": "12:00", "afternoon_start": "14:00", "afternoon_end": "17:00",
+            "board_original": form["board_original"].value(), "board_enabled": "on", "board_show_task_details": "on",
+        })
+        self.assertEqual(response.status_code, 302)
+        plan = TrainingPlan.objects.get(title="新建预授权计划")
+        self.assertIsNone(plan.published_at)
+        self.assertTrue(plan.screen_listing.show_task_details)
+        self.assertContains(self.client.get(response.url), "训练大屏 · 待发布后上屏")
+        self.assertContains(self.client.get(reverse("training:plan_delete", args=[plan.pk])), "保留 1 条训练大屏设置记录")
+        listing = self.client.get(reverse("training:plan_list"), {"scope": "all"}).context["table"]
+        self.assertEqual(list(listing.columns.names())[-3:], ["status", "board_status", "actions"])
+        self.assertEqual({row.record.pk: row.get_cell("board_status") for row in listing.rows}, {
+            plan.pk: "否", self.plan.pk: "否",
+        })
+
+        board = reverse("training:board")
+        self.assertNotContains(self.client.get(board), plan.title)
+        plan.responsible_coaches.add(self.coach)
+        plan.duty_personnel.add(self.coach)
+        plan.participants.create(user=self.student)
+        self.assertEqual(self.client.post(reverse("training:plan_publish", args=[plan.pk])).status_code, 302)
+        self.assertNotContains(self.client.get(board), plan.title)
+        TrainingScheduleSlot.objects.filter(day__training_plan=plan, is_configured=True).update(kind="rest")
+        scheduling.publish_schedule(plan, self.admin)
+        self.client.logout()
+        self.assertContains(self.client.get(board), plan.title)
+
+    def test_board_settings_on_edit_are_restricted_to_superusers(self):
+        detail = reverse("training:plan_detail", args=[self.plan.pk])
+        edit = reverse("training:plan_edit", args=[self.plan.pk])
+        self.client.force_login(self.coach)
+        self.assertNotContains(self.client.get(edit), 'name="board_enabled"')
+        self.assertNotContains(self.client.get(reverse("training:plan_create")), 'name="board_enabled"')
+        self.assertEqual(self.client.post(edit, self.board_edit_values(
+            board_original="off", board_enabled="on", board_show_task_details="on",
+        )).status_code, 302)
+        self.assertFalse(TrainingBoardPlan.objects.filter(training_plan=self.plan).exists())
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.post(edit, self.board_edit_values(board_original="off", board_enabled="on")),
+                             detail, fetch_redirect_response=False)
+        form = self.client.get(edit).context["form"]
+        self.assertTrue(form["board_enabled"].value())
+        self.assertFalse(form["board_show_task_details"].value())
+        response = self.client.get(detail)
+        self.assertContains(response, "已发布排班 2/2 天 · 训练大屏 · 已加入")
+        self.assertNotContains(response, f'action="/training/plans/{self.plan.pk}/board/"')
+        self.assertNotContains(response, 'name="board_enabled"')
+        listing = self.client.get(reverse("training:plan_list"), {"scope": "all"}).context["table"]
+        self.assertEqual({row.record.pk: row.get_cell("board_status") for row in listing.rows}, {self.plan.pk: "是"})
+
+        self.client.force_login(self.coach)
+        self.assertEqual(self.client.post(edit, self.board_edit_values(board_original="summary")).status_code, 302)
+        self.assertTrue(TrainingBoardPlan.objects.filter(training_plan=self.plan).exists())
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(edit, self.board_edit_values(
+            board_original="summary", board_show_task_details="on",
+        )).status_code, 302)
         self.assertFalse(TrainingBoardPlan.objects.filter(training_plan=self.plan).exists())
 
-        type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=None)
-        self.plan.schedule_days.update(schedule_published_at=None)
-        self.assertNotContains(self.client.get(detail), "加入大屏")
-        response = self.client.post(url, {"action": "add"}, follow=True)
-        self.assertContains(response, "只有已发布的训练计划可设置上屏")
-        self.assertFalse(TrainingBoardPlan.objects.filter(training_plan=self.plan).exists())
+    def test_stale_form_preserves_board_changes_and_rolls_back_conflicting_edits(self):
+        self.client.force_login(self.admin)
+        edit = reverse("training:plan_edit", args=[self.plan.pk])
+        TrainingBoardPlan.objects.create(training_plan=self.plan, show_task_details=True)
+        self.assertEqual(self.client.post(edit, self.board_edit_values(board_original="off", title="仅修改计划标题")).status_code, 302)
+        self.assertTrue(TrainingBoardPlan.objects.get(training_plan=self.plan).show_task_details)
+        response = self.client.post(edit, self.board_edit_values(
+            board_original="off", board_enabled="on", title="此修改应回滚",
+        ))
+        self.assertContains(response, "训练大屏设置已经变化")
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.title, "仅修改计划标题")
+        self.assertTrue(TrainingBoardPlan.objects.get(training_plan=self.plan).show_task_details)
 
     def test_public_board_details_require_separate_authorization(self):
         task = self.task(
@@ -543,13 +605,13 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         )
         TrainingBoardPlan.objects.create(training_plan=self.plan)
         board = reverse("training:board")
-        setting = reverse("training:plan_board_listing", args=[self.plan.pk])
+        setting = reverse("training:plan_edit", args=[self.plan.pk])
         self.assertContains(self.client.get(board), task.title)
         self.assertNotContains(self.client.get(board), "先做第一步")
-        self.client.force_login(self.coach)
-        self.assertEqual(self.client.post(setting, {"action": "show_details"}).status_code, 403)
         self.client.force_login(self.admin)
-        self.assertEqual(self.client.post(setting, {"action": "show_details"}).status_code, 302)
+        self.assertEqual(self.client.post(setting, self.board_edit_values(
+            board_original="summary", board_enabled="on", board_show_task_details="on",
+        )).status_code, 302)
         self.client.logout()
         for params in ({}, {"fragment": 1}):
             response = self.client.get(board, params)
@@ -560,7 +622,9 @@ class TrainingBoardTests(ProcessFixture, TestCase):
             for hidden in ("概述尾部", "目标尾部", task.coach_link):
                 self.assertNotContains(response, hidden)
         self.client.force_login(self.admin)
-        self.client.post(setting, {"action": "hide_details"})
+        self.assertEqual(self.client.post(setting, self.board_edit_values(
+            board_original="details", board_enabled="on",
+        )).status_code, 302)
         self.client.logout()
         self.assertNotContains(self.client.get(board, {"fragment": 1}), "先做第一步")
 

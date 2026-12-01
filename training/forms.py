@@ -211,6 +211,19 @@ class TrainingCycleTreeVersionsForm(StyledFormMixin, forms.Form):
 
 
 class TrainingPlanForm(StyledFormMixin, forms.ModelForm):
+    board_enabled = forms.BooleanField(
+        label="加入训练大屏", required=False,
+        help_text="计划和当天排班发布后，免登录大屏可查看计划名称、当天时段与领域、负责教练和值班教练姓名、已发布任务标题及选手任务执行的匿名汇总。撤回计划发布会清除此设置。",
+    )
+    board_show_task_details = forms.BooleanField(
+        label="公开任务详细内容", required=False,
+        help_text="加入大屏时可额外公开已发布任务的子任务标题、限字的训练内容概述和训练目标。取消加入大屏会同时关闭此项。",
+    )
+    board_original = forms.ChoiceField(
+        choices=(("off", "未加入"), ("summary", "仅公开基本信息"), ("details", "公开任务详细内容")),
+        required=False, widget=forms.HiddenInput,
+    )
+
     class Meta:
         model = TrainingPlan
         fields = ["training_cycle", "title", "implementation_audience", "start_date", "end_date", *TrainingPlan.TIME_FIELDS, "objective", "schedulers", "approvers"]
@@ -222,8 +235,19 @@ class TrainingPlanForm(StyledFormMixin, forms.ModelForm):
             "approvers": PlanStaffSelect(),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, can_manage_board=False, **kwargs):
         super().__init__(*args, **kwargs)
+        if can_manage_board:
+            listing = getattr(self.instance, "screen_listing", None) if self.instance.pk else None
+            show_details = bool(listing and listing.show_task_details)
+            self.initial.update(
+                board_enabled=listing is not None,
+                board_show_task_details=show_details,
+                board_original=("details" if show_details else "summary") if listing else "off",
+            )
+        else:
+            for name in ("board_enabled", "board_show_task_details", "board_original"):
+                del self.fields[name]
         self.fields["training_cycle"].empty_label = "请选择训练周期"
         self.fields["implementation_audience"].required = False
         self.fields["implementation_audience"].help_text = "用于训练日志标题。"

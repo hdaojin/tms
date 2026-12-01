@@ -439,6 +439,16 @@ class TrainingPlan(models.Model):
             return "已完成"
         return "已发布" if self.published_at else "未发布"
 
+    @property
+    def is_on_board(self):
+        return self.published_at is not None and getattr(self, "screen_listing", None) is not None
+
+    @property
+    def board_status(self):
+        if self.is_on_board:
+            return "已加入"
+        return "待发布后上屏" if getattr(self, "screen_listing", None) is not None else "未加入"
+
 
 class TrainingPlanDutyOrder(TimestampedModel):
     training_plan = models.ForeignKey(TrainingPlan, on_delete=models.CASCADE, related_name="duty_orders")

@@ -23,6 +23,15 @@
     {% include "components/field.html" with field=form.objective %}
     {% include "components/field.html" with field=form.schedulers %}
     {% include "components/field.html" with field=form.approvers %}
+    {% if form.board_enabled %}
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">训练大屏</legend>
+        {{ form.board_original }}
+        {{ form.board_original.errors }}
+        {% include "components/field.html" with field=form.board_enabled %}
+        {% include "components/field.html" with field=form.board_show_task_details %}
+      </fieldset>
+    {% endif %}
     {% if not form.instance.pk %}<p>保存草稿后，再通过人员管理指定三类名单。</p>{% endif %}
     {% if form.structure_locked %}<p>{{ form.structure_locked }}</p>{% endif %}
     <div class="flex flex-wrap justify-end gap-3">

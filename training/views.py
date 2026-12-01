@@ -453,7 +453,7 @@ class TrainingPlanListView(FilterableListMixin, ListPageMixin, TitleMixin, Permi
 
     def get_base_queryset(self):
         from .scheduling import my_plans, visible_plans
-        queryset = visible_plans(self.request.user).select_related("training_cycle")
+        queryset = visible_plans(self.request.user).select_related("training_cycle", "screen_listing")
         if not self.get_filter_value(self.scope_filter):
             queryset = my_plans(queryset, self.request.user)
         if self.request.user.is_active and self.request.user.is_superuser:
@@ -507,6 +507,11 @@ class TrainingPlanCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
     extra_context = {"publish_button": True}
     title = "新增训练计划"
     permission_required = "training.add_trainingplan"
+
+    def get_form_kwargs(self):
+        from .scheduling import privileged
+
+        return {**super().get_form_kwargs(), "can_manage_board": privileged(self.request.user)}
 
     def get_initial(self):
         initial = super().get_initial()

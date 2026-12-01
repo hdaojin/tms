@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from . import scheduling as service
-from .models import TrainingBoardPlan, TrainingPlan, TrainingScheduleSlot, TrainingScheduleChange, TrainingTask
+from .models import TrainingPlan, TrainingScheduleSlot, TrainingScheduleChange, TrainingTask
 from .schedule_forms import DayScheduleForm, DayTaskForm, SlotScheduleForm, SlotTaskForm, SkillCorrectionForm
 from .entry_navigation import filters_for, editor_suffix, next_entry
 from .selectors import visible_training_tasks_for
@@ -126,7 +126,7 @@ class PlanDetailView(TrainingPlanDetailView):
     def get_queryset(self):
         return (
             service.visible_plans(self.request.user)
-            .select_related("training_cycle", "created_by")
+            .select_related("training_cycle", "created_by", "screen_listing")
             .prefetch_related("schedulers", "approvers", "task_managers")
         )
 
@@ -164,8 +164,6 @@ class PlanDetailView(TrainingPlanDetailView):
             context["plan_delete_reason"] = blocked_reason(self.object)
         if self.object.published_at and service.privileged(self.request.user):
             context["can_withdraw_plan"] = True
-            context["can_manage_board"] = True
-            context["board_listing"] = TrainingBoardPlan.objects.filter(training_plan=self.object).first()
             context["withdraw_plan_reason"] = _reason(
                 withdrawal_state, self.object, self.request.user, "plan", preview=False
             )
@@ -193,28 +191,6 @@ class PlanDetailView(TrainingPlanDetailView):
                 ("审批人员", plan.approvers.all()),
             ]
         return context
-
-
-@require_POST
-def set_board_listing(request, pk):
-    if not service.privileged(request.user):
-        raise PermissionDenied
-    plan = get_plan(request.user, pk)
-    action = request.POST.get("action")
-    actions = {
-        "add": ({"enabled": True}, "已加入训练大屏。"),
-        "remove": ({"enabled": False}, "已移出训练大屏。"),
-        "show_details": ({"enabled": True, "show_task_details": True}, "大屏已公开任务详细内容。"),
-        "hide_details": ({"enabled": True, "show_task_details": False}, "大屏已停止公开任务详细内容。"),
-    }
-    if action not in actions:
-        return _error(request, plan, ValidationError("请选择有效的上屏操作。"))
-    options, message = actions[action]
-    try:
-        service.set_board_listing(plan, request.user, **options)
-    except ValidationError as exc:
-        return _error(request, plan, exc)
-    return _success(request, plan, message)
 
 
 @require_POST

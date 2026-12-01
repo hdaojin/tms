@@ -356,33 +356,31 @@ def publish_plan(plan, user):
     return plan
 
 
-@transaction.atomic
-def set_board_listing(plan, user, *, enabled, show_task_details=None):
+def _save_board_settings(plan, user, *, original, enabled, show_task_details):
     if not privileged(user):
         raise PermissionDenied
-    plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
-    if not plan.published_at:
-        raise ValidationError("只有已发布的训练计划可设置上屏。")
-    listing = TrainingBoardPlan.objects.filter(training_plan=plan)
-    if show_task_details is not None:
-        entry = listing.first()
-        if entry is None:
-            raise ValidationError("请先将训练计划加入大屏。")
-        if entry.show_task_details != show_task_details:
-            before = entry.show_task_details
-            entry.show_task_details = show_task_details
-            entry.save(update_fields=["show_task_details", "updated_at"])
-            audit(
-                plan, user, "调整大屏公开内容",
-                before={"show_task_details": before}, after={"show_task_details": show_task_details},
-            )
+    desired = ("details" if show_task_details else "summary") if enabled else "off"
+    if desired == original:
         return
-    if enabled:
-        _, changed = TrainingBoardPlan.objects.get_or_create(training_plan=plan)
+    # 计划定义保存和撤回发布共同持有计划行锁。
+    listing = TrainingBoardPlan.objects.filter(training_plan=plan).first()
+    current = ("details" if listing.show_task_details else "summary") if listing else "off"
+    if current == desired:
+        return
+    if current != original:
+        raise ValidationError("训练大屏设置已经变化，请刷新页面后重新编辑。")
+    if not enabled:
+        listing.delete()
+        audit(plan, user, "移出训练大屏", before={"show_task_details": listing.show_task_details})
+    elif listing is None:
+        TrainingBoardPlan.objects.create(training_plan=plan, show_task_details=show_task_details)
+        audit(plan, user, "加入训练大屏", after={"show_task_details": show_task_details})
     else:
-        changed, _ = listing.delete()
-    if changed:
-        audit(plan, user, "加入训练大屏" if enabled else "移出训练大屏")
+        before = listing.show_task_details
+        listing.show_task_details = show_task_details
+        listing.save(update_fields=["show_task_details", "updated_at"])
+        audit(plan, user, "调整大屏公开内容",
+              before={"show_task_details": before}, after={"show_task_details": show_task_details})
 
 
 @transaction.atomic
@@ -412,6 +410,11 @@ def save_plan_definition(form, user):
     elif structure_changed:
         _sync_empty_framework(plan, previous)
     audit(plan, user, "保存计划及职责", before=before, after=plan_snapshot(plan))
+    if original := form.cleaned_data.get("board_original"):
+        _save_board_settings(
+            plan, user, original=original, enabled=form.cleaned_data["board_enabled"],
+            show_task_details=form.cleaned_data["board_show_task_details"],
+        )
     return plan
 
 

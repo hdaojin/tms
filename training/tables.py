@@ -44,14 +44,18 @@ class TrainingPlanTable(BaseTable):
     def render_status(self, record):
         return record.display_status
 
+    def render_board_status(self, value):
+        return "是" if value else "否"
+
     start_date = BaseDateColumn()
     end_date = BaseDateColumn()
+    board_status = tables.Column(accessor="is_on_board", verbose_name="是否上屏", orderable=False)
     actions = ActionsColumn("training:plan_detail", "training:plan_edit", edit_perm="training.change_trainingplan",
                             edit_allowed_attr="can_edit")
 
     class Meta(BaseTable.Meta):
         model = TrainingPlan
-        fields = ["title", "implementation_audience", "training_cycle", "start_date", "end_date", "status", "actions"]
+        fields = ["title", "implementation_audience", "training_cycle", "start_date", "end_date", "status", "board_status", "actions"]
 
 
 class TrainingTaskTable(BaseTable):

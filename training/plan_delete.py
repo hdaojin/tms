@@ -26,7 +26,8 @@ PUBLICATION_HISTORY = Q(task__isnull=True) & (
 )
 LOG_EXEMPTION_HISTORY = Q(task__isnull=True, action__in=LOG_EXEMPTION_ACTIONS.values())
 PARTICIPATION_RANGE_HISTORY = Q(task__isnull=True, action=PARTICIPATION_RANGE_ACTION)
-ARCHIVABLE_HISTORY = PUBLICATION_HISTORY | LOG_EXEMPTION_HISTORY | PARTICIPATION_RANGE_HISTORY
+BOARD_HISTORY = Q(task__isnull=True, action__in=("加入训练大屏", "移出训练大屏", "调整大屏公开内容"))
+ARCHIVABLE_HISTORY = PUBLICATION_HISTORY | LOG_EXEMPTION_HISTORY | PARTICIPATION_RANGE_HISTORY | BOARD_HISTORY
 
 
 def blocked_reason(plan):
@@ -68,6 +69,7 @@ def preview(plan, user):
         "publication_records": plan.change_records.filter(PUBLICATION_HISTORY).count(),
         "log_exemption_records": plan.change_records.filter(LOG_EXEMPTION_HISTORY).count(),
         "participation_range_records": plan.change_records.filter(PARTICIPATION_RANGE_HISTORY).count(),
+        "board_records": plan.change_records.filter(BOARD_HISTORY).count(),
     }
 
 
@@ -81,7 +83,7 @@ def execute(plan, user, digest):
         raise ValidationError("训练计划内容已变化，请重新预览。")
     try:
         records = TrainingChangeRecord._base_manager.filter(training_plan=current)
-        if result["publication_records"] or result["log_exemption_records"] or result["participation_range_records"]:
+        if any(result[key] for key in ("publication_records", "log_exemption_records", "participation_range_records", "board_records")):
             snapshot = {
                 "id": current.pk, "title": current.title, "training_cycle_id": current.training_cycle_id,
                 "start_date": current.start_date.isoformat(), "end_date": current.end_date.isoformat(),
