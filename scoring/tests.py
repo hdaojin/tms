@@ -863,6 +863,24 @@ class ScoringPermissionBoundaryTests(TestCase):
             404,
         )
 
+    def test_participant_name_links_only_when_detail_is_visible(self):
+        self.client.force_login(self.linux_coach)
+        scheme_url = reverse("scoring:scheme_detail", args=[self.linux_scheme.pk])
+        participant = self.linux_result.participant
+        detail_url = reverse("assessments:participant_detail", args=[participant.pk])
+        response = self.client.get(scheme_url)
+        self.assertContains(response, participant.display_name)
+        self.assertNotContains(response, f'href="{detail_url}"')
+
+        self.linux_coach.user_permissions.add(*self._permissions(["assessments.view_assessmentparticipant"]))
+        self.assertNotContains(self.client.get(scheme_url), f'href="{detail_url}"')
+
+        self.linux_coach.user_permissions.add(*self._permissions(["assessments.view_assessment", "assessments.view_all_assessment"]))
+        response = self.client.get(scheme_url)
+        self.assertContains(response, f'<a class="link link-primary" href="{detail_url}">{participant.display_name}</a>', html=True)
+        self.assertContains(response, f'href="{detail_url}"', count=1)
+        self.assertEqual(self.client.get(detail_url).status_code, 200)
+
     def test_import_and_result_forms_only_offer_in_scope_objects(self):
         marking_sheet = AssessmentDocument.objects.create(
             assessment=self.linux_module.assessment,

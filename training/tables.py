@@ -8,7 +8,7 @@ from django.template.loader import render_to_string
 from django.utils.safestring import mark_safe
 
 from accounts.services.users import get_user_display_name
-from core.tables import ActionsColumn, BaseDateColumn, BaseDateTimeColumn, BaseTable
+from core.tables import ActionsColumn, BaseDateColumn, BaseDateTimeColumn, BaseTable, DetailLinkColumn
 from core.templatetags.date_display import keep_date_parts
 
 from .models import TrainingCycle, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingTask
@@ -31,9 +31,10 @@ class TrainingLogTemplateTable(BaseTable):
 
 
 class TrainingCycleTable(BaseTable):
+    name = DetailLinkColumn("training:cycle_detail", verbose_name="周期名称")
     start_date = BaseDateColumn()
     end_date = BaseDateColumn()
-    actions = ActionsColumn("training:cycle_detail", "training:cycle_edit", edit_perm="training.change_trainingcycle")
+    actions = ActionsColumn(edit_url="training:cycle_edit", edit_perm="training.change_trainingcycle")
 
     class Meta(BaseTable.Meta):
         model = TrainingCycle
@@ -47,10 +48,11 @@ class TrainingPlanTable(BaseTable):
     def render_board_status(self, value):
         return "是" if value else "否"
 
+    title = DetailLinkColumn("training:plan_detail", verbose_name="计划标题")
     start_date = BaseDateColumn()
     end_date = BaseDateColumn()
     board_status = tables.Column(accessor="is_on_board", verbose_name="是否上屏", orderable=False)
-    actions = ActionsColumn("training:plan_detail", "training:plan_edit", edit_perm="training.change_trainingplan",
+    actions = ActionsColumn(edit_url="training:plan_edit", edit_perm="training.change_trainingplan",
                             edit_allowed_attr="can_edit")
 
     class Meta(BaseTable.Meta):
@@ -59,8 +61,9 @@ class TrainingPlanTable(BaseTable):
 
 
 class TrainingTaskTable(BaseTable):
+    title = DetailLinkColumn("training:task_detail", verbose_name="任务标题")
     planned_date = BaseDateColumn()
-    actions = ActionsColumn("training:task_detail", "training:task_edit", edit_perm="training.change_trainingtask", edit_allowed_attr="can_edit")
+    actions = ActionsColumn(edit_url="training:task_edit", edit_perm="training.change_trainingtask", edit_allowed_attr="can_edit")
 
     class Meta(BaseTable.Meta):
         model = TrainingTask
@@ -71,8 +74,7 @@ class TrainingLogActionsColumn(ActionsColumn):
     def render(self, record, table, **kwargs):
         request = getattr(table, "request", None)
         user = getattr(request, "user", None)
-        actions = [{"href": reverse("training:log_detail", args=[record.pk]), "label": "查看",
-                    "variant_class": "btn-soft btn-primary"}]
+        actions = []
         if user and user.has_perm("training.change_traininglog") and getattr(record, "can_edit", False):
             actions.append({"href": reverse("training:log_edit", args=[record.pk]), "label": "编辑",
                             "variant_class": "btn-soft btn-warning"})
@@ -125,13 +127,12 @@ class TrainingLogTable(BaseTable):
         return get_user_display_name(value)
 
     def render_document(self, record):
-        if not record.document:
-            return "未附文件"
-        return format_html(
+        label = Path(record.document.name).name if record.document else record.topic or "训练日志"
+        link = format_html(
             '<a class="link link-primary break-all" href="{}">{}</a>',
-            reverse("training:log_detail", args=[record.pk]),
-            Path(record.document.name).name,
+            reverse("training:log_detail", args=[record.pk]), label,
         )
+        return link if record.document else format_html('{} <span class="text-base-content/60">（未附文件）</span>', link)
 
     class Meta(BaseTable.Meta):
         model = TrainingLog

@@ -1,12 +1,13 @@
-from core.tables import ActionsColumn, BaseDateColumn, BaseTable
+from core.tables import ActionsColumn, BaseDateColumn, BaseTable, DetailLinkColumn
 from .models import Assessment, AssessmentModule, AssessmentParticipant, CompetitionPerson, CompetitionRole
 
 
 class AssessmentTable(BaseTable):
+    name = DetailLinkColumn("assessments:assessment_detail", verbose_name="名称")
     start_date = BaseDateColumn()
     end_date = BaseDateColumn()
     actions = ActionsColumn(
-        "assessments:assessment_detail", "assessments:assessment_edit", edit_perm="assessments.change_assessment", edit_allowed_attr="can_edit"
+        edit_url="assessments:assessment_edit", edit_perm="assessments.change_assessment", edit_allowed_attr="can_edit"
     )
 
     class Meta(BaseTable.Meta):
@@ -15,8 +16,9 @@ class AssessmentTable(BaseTable):
 
 
 class AssessmentModuleTable(BaseTable):
+    name = DetailLinkColumn("assessments:module_detail", verbose_name="模块名称")
     actions = ActionsColumn(
-        "assessments:module_detail", "assessments:module_edit", edit_perm="assessments.change_assessmentmodule", edit_allowed_attr="can_edit"
+        edit_url="assessments:module_edit", edit_perm="assessments.change_assessmentmodule", edit_allowed_attr="can_edit"
     )
 
     class Meta(BaseTable.Meta):
@@ -25,11 +27,13 @@ class AssessmentModuleTable(BaseTable):
 
 
 class AssessmentParticipantTable(BaseTable):
-    actions = ActionsColumn("assessments:participant_detail")
+    display_name = DetailLinkColumn(
+        "assessments:participant_detail", verbose_name="显示名称", allowed_attr="can_view_participant_detail",
+    )
 
     class Meta(BaseTable.Meta):
         model = AssessmentParticipant
-        fields = ["assessment", "display_name", "role", "organization", "actions"]
+        fields = ["assessment", "display_name", "role", "organization"]
 
 
 class CompetitionPersonTable(BaseTable):

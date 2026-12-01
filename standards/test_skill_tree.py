@@ -458,6 +458,10 @@ class SkillTreeSelectorAndPageTests(SkillTreeFixtureMixin, TestCase):
         )
         self.assertContains(listed, "DNS 服务")
         self.assertEqual([node.pk for node in listed.context["table"].data], [self.child.pk])
+        skill_url = reverse("standards:skill_detail", args=[self.child.skill_id])
+        self.assertContains(listed, f'<a class="link link-primary" href="{skill_url}">DNS 服务</a>', html=True)
+        self.assertContains(listed, f'href="{skill_url}"', count=1)
+        self.assertContains(tree_response, f'<a class="link link-primary font-medium" href="{skill_url}">DNS 服务</a>', html=True)
 
         unmapped = self.client.get(
             reverse("standards:tree_node_list", args=[self.tree.pk]),

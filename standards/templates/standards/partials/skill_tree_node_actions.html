@@ -15,7 +15,7 @@
     </button>
   {% endif %}
 
-  {% if node.can_view_skill or node.can_edit_skill or node.can_add_tree_position or node.can_move or node.can_remove %}
+  {% if node.can_edit_skill or node.can_add_tree_position or node.can_move or node.can_remove %}
     <details class="dropdown dropdown-end" data-skill-tree-node-menu>
       <summary
         class="btn btn-square btn-ghost btn-xs"
@@ -25,9 +25,6 @@
         <span class="icon-[tabler--dots] size-4" aria-hidden="true"></span>
       </summary>
       <ul class="menu dropdown-content z-30 mt-1 w-52 rounded-box border border-base-300 bg-base-100 p-2 shadow-xl">
-        {% if node.can_view_skill %}
-          <li><a href="{% url 'standards:skill_detail' node.skill.pk %}">查看技能详情</a></li>
-        {% endif %}
         {% if node.can_edit_skill %}
           <li>
             <button

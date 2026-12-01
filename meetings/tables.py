@@ -1,6 +1,6 @@
 # meetings/tables.py
 import django_tables2 as tables
-from core.tables import ActionsColumn, BaseDateColumn, BaseDateTimeColumn, BaseTable
+from core.tables import ActionsColumn, BaseDateColumn, BaseDateTimeColumn, BaseTable, DetailLinkColumn
 from .models import Meeting
 from urllib.parse import urlencode
 from django.middleware.csrf import get_token
@@ -15,13 +15,7 @@ class MeetingActionsColumn(ActionsColumn):
         user = getattr(request, "user", None)
         query = request.GET.urlencode() if request else ""
         # 每行均已由 selector 收窄至可见记录；沿用基础权限判断，避免逐行查权限范围。
-        actions = [
-            {
-                "href": reverse("meetings:meeting_detail", args=[record.pk]),
-                "label": "查看",
-                "variant_class": "btn-soft btn-primary",
-            }
-        ]
+        actions = []
         if self._has_perm(user, self.edit_perm):
             actions.append(
                 {
@@ -60,6 +54,7 @@ class MeetingActionsColumn(ActionsColumn):
 
 class MeetingTable(BaseTable):
     date = BaseDateColumn(verbose_name="会议日期")
+    title = DetailLinkColumn("meetings:meeting_detail", verbose_name="会议名称")
     filename = tables.Column(verbose_name="文件名", accessor="filename", orderable=False)
     uploaded_by = tables.Column(
         verbose_name="上传者",
@@ -70,9 +65,7 @@ class MeetingTable(BaseTable):
     uploaded_at = BaseDateTimeColumn(verbose_name="上传时间", accessor="uploaded_at")
     is_public = tables.BooleanColumn(verbose_name="可见范围", yesno="所有人可见,限定人员可见", orderable=False)
     actions = MeetingActionsColumn(
-        view_url="meetings:meeting_detail",
         delete_url="meetings:meeting_delete",
-        view_perm=None,  # None => 不限制查看
         delete_perm="meetings.delete_meeting",
         edit_url="meetings:meeting_audience",
         edit_perm="meetings.change_meeting",

@@ -103,10 +103,23 @@ return render(request, "demo/list.html#results", context)
 新列表页从 `core.tables` 导入：
 
 ```python
-from core.tables import ActionsColumn, BaseDateColumn, BaseDateTimeColumn, BaseTable
+from core.tables import ActionsColumn, BaseDateColumn, BaseDateTimeColumn, BaseTable, DetailLinkColumn
 ```
 
 普通列表优先用 django-tables2；复杂矩阵表格可手写 HTML，复用表格包装组件的横向滚动、边框和背景等视觉结构。`components/table_wrapper.html` 目前只接受 django-tables2 的 `table`，没有自定义 HTML 内容插槽，不要求矩阵直接 include 它。
+
+## 列表页的详情入口
+
+- 全站列表中，记录有详情页时，将标题、名称或姓名设为该记录的详情链接。此规则也适用于卡片和手写表格。链接文字使用记录的实际显示名称，方便辨认和键盘访问。
+- 操作列默认省略指向同一详情页的「查看」按钮。只有记录缺少合适的名称链接、标题必须指向其他主要入口，或操作需要打开不同页面时，才保留独立入口，并用具体文字说明用途，如「查看审批记录」。编辑、下载等业务操作按需保留。整张表没有行操作时，省略操作列。
+- 详情链接沿用目标页的查看权限和对象范围。列表与详情的授权范围一致时，直接用列表查询结果生成链接。有额外限制时，复用现有权限判断或批量标注可查看性，无权访问的标题以普通文本显示。
+- django-tables2 的标题或名称列优先复用 `DetailLinkColumn`，由业务表格指定详情路由。用 `view_perm` 指定额外查看权限，用 `allowed_attr` 接收批量标注的对象可查看性。需要多个路由参数时使用 django-tables2 的 `linkify`。使用 `ActionsColumn` 保留编辑等其他操作时，省略指向同一详情页的 `view_url`。以下为训练计划的接入方式。
+
+```python
+title = DetailLinkColumn("training:plan_detail", verbose_name="计划标题")
+```
+
+新增列表和维护既有列表时均按此规则实现。遇到例外时，在对应代码中说明业务原因。
 
 ## 列表页的搜索、筛选和状态导航
 

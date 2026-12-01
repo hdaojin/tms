@@ -3,9 +3,7 @@
   <div class="card card-border bg-base-100 mb-4 shadow-sm {% if forloop.first and not request.GET.page or forloop.first and request.GET.page == '1' %}shadow-info{% endif %}">
     <div class="card-body">
       <!-- 标题信息 -->
-      {% if notice.title %}
-        <h2 class="card-title">{{ notice.title }}</h2>
-      {% endif %}
+      <h2 class="card-title"><a href="{% url 'notices:notice_detail' notice.id %}" class="link link-primary">{{ notice.title|default:"无标题通知" }}</a></h2>
       <!-- 发布者信息 -->
       <div class="py-2 border-b border-base-300 flex justify-between">
         <div>
@@ -65,7 +63,6 @@
       {% if notice.content|length > 50 %}
         <p>
           {{ notice.content|striptags|truncatechars_html:50 }}
-          <a href="{% url 'notices:notice_detail' notice.id %}" class="link link-primary text-sm ml-1">查看详情</a>
         </p>
       {% else %}
         <p>{{ notice.content|striptags }}</p>
@@ -75,7 +72,7 @@
       {% if notice.attachments.all %}
         <div class="flex items-center gap-2 text-sm text-base-content/70">
           <span class="icon-[tabler--paperclip] size-4"></span>
-          <a href="{% url 'notices:notice_detail' notice.id %}" class="link link-info text-xs hover:text-info-focus"><span>附件 {{ notice.attachments.count }} 个</span></a>
+          <span>附件 {{ notice.attachments.count }} 个</span>
         </div>
       {% endif %}
     </div>

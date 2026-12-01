@@ -8,7 +8,7 @@ from django.utils.safestring import mark_safe
 
 from accounts.services.users import get_user_display_name, get_user_role_badges
 from core.permissions import get_permission_bundle_spec_map
-from core.tables import BaseTable, BaseDateColumn, ActionsColumn
+from core.tables import BaseTable, BaseDateColumn, DetailLinkColumn
 
 User = get_user_model()
 
@@ -37,7 +37,8 @@ class UserListTable(BaseTable):
     )
 
     # 姓名（显示姓与名的组合）
-    first_name = tables.Column(
+    first_name = DetailLinkColumn(
+        "accounts:user_detail", view_perm="accounts.view_all_profiles",
         verbose_name="姓名",
         empty_values=(),
         order_by=("last_name", "first_name", "pk"),
@@ -81,13 +82,6 @@ class UserListTable(BaseTable):
         order_by=("is_active", "pk"),
         initial_sort_descending=True,
         attrs={"td": {"class": "whitespace-nowrap text-center align-middle"}},
-    )
-
-    # 操作列
-    actions = ActionsColumn(
-        view_url="accounts:user_detail",
-        view_label="详细信息",
-        view_perm="accounts.view_all_profiles",
     )
 
     def render_row_number(self, record, value, bound_column, bound_row):
@@ -166,7 +160,6 @@ class UserListTable(BaseTable):
             "join_date",
             "leave_date",
             "activation_status",
-            "actions",
         )
 
 

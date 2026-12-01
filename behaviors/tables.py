@@ -3,7 +3,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 
 from accounts.services.users import format_user_display_name
-from core.tables import ActionsColumn, BaseDateColumn, BaseTable
+from core.tables import ActionsColumn, BaseDateColumn, BaseTable, DetailLinkColumn
 
 from .models import ConductCategory, ConductItem, ConductRecord, ConductSeverity, ConductSeverityRule, format_conduct_score
 
@@ -60,10 +60,11 @@ class ConductSummaryTable(BaseTable):
 
 
 class CatalogCategoryTable(BaseTable):
-    name = tables.Column(verbose_name='分类名称', linkify=('behaviors:catalog_items', [tables.A('pk')]))
+    name = DetailLinkColumn('behaviors:category_detail', verbose_name='分类名称')
     nature = tables.Column(verbose_name='奖惩性质')
     is_active = tables.Column(verbose_name='状态')
-    actions = ActionsColumn(view_url='behaviors:category_detail', edit_url='behaviors:category_edit', view_label='分类详情')
+    # 事项清单是分类详情之外的业务入口。
+    actions = ActionsColumn(view_url='behaviors:catalog_items', edit_url='behaviors:category_edit', view_label='查看事项')
 
     class Meta(BaseTable.Meta):
         model = ConductCategory

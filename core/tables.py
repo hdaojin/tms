@@ -1,7 +1,7 @@
 """
 django-tables2 基础表格组件。
 
-新 TMS 列表页统一从本模块导入 BaseTable/BaseDateColumn/BaseDateTimeColumn/ActionsColumn。
+新 TMS 列表页统一从本模块导入基础表格、日期列、详情链接列和操作列。
 """
 from __future__ import annotations
 
@@ -48,6 +48,26 @@ class BaseTable(tables.Table):
             "th": {"class": "text-center whitespace-nowrap"},
             "td": {"class": "text-center align-middle"},
         }
+
+
+class DetailLinkColumn(tables.Column):
+    """以记录名称链接详情，支持页面权限和已标注的对象范围。"""
+
+    def __init__(self, url_name, *, pk_accessor="pk", view_perm=None, allowed_attr=None, attrs=None, **kwargs):
+        self.url_name = url_name
+        self.pk_accessor = tables.A(pk_accessor)
+        self.view_perm = view_perm
+        self.allowed_attr = allowed_attr
+        super().__init__(linkify=self.detail_url, attrs={"a": {"class": "link link-primary"}, **(attrs or {})}, **kwargs)
+
+    def detail_url(self, record, table):
+        if self.view_perm:
+            request = getattr(table, "request", None)
+            if request is None or not request.user.has_perm(self.view_perm):
+                return None
+        if self.allowed_attr and not getattr(record, self.allowed_attr, False):
+            return None
+        return reverse(self.url_name, args=[self.pk_accessor.resolve(record)])
 
 
 class ActionsColumn(tables.Column):

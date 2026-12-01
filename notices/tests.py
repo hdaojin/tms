@@ -83,6 +83,20 @@ class NoticeUrlTests(TestCase):
 	def test_notice_list_is_mounted_at_app_root(self):
 		self.assertEqual(reverse('notices:notice_list'), '/notices/')
 
+	def test_notice_list_links_each_notice_by_its_title(self):
+		publisher = User.objects.create_superuser(username='notice-list-admin')
+		self.client.force_login(publisher)
+		titled = Notice.objects.create(title='开训通知', content='内容' * 40, published_by=publisher)
+		untitled = Notice.objects.create(content='无标题内容', published_by=publisher)
+		NoticeAttachment.objects.create(notice=titled, file='list-attachment.txt')
+		response = self.client.get(reverse('notices:notice_list'))
+		for notice, label in ((titled, '开训通知'), (untitled, '无标题通知')):
+			url = reverse('notices:notice_detail', args=[notice.pk])
+			self.assertContains(response, f'<a href="{url}" class="link link-primary">{label}</a>', html=True)
+			self.assertContains(response, f'href="{url}"', count=1)
+		self.assertContains(response, '附件 1 个')
+		self.assertNotContains(response, '查看详情')
+
 
 class NoticeAttachmentUploadTests(TestCase):
 	def setUp(self):

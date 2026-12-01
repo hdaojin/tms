@@ -80,6 +80,7 @@ class TrainingListPageTests(TrainingFixtureMixin, TestCase):
         plan.save(update_fields=["implementation_audience", "updated_at"])
         plan.schedulers.add(self.manager)
         url = reverse("training:plan_list")
+        detail_url = reverse("training:plan_detail", args=[plan.pk])
 
         with patch("django.utils.timezone.localdate", return_value=date(2026, 1, 10)):
             for scope in ({}, {"scope": "all"}):
@@ -89,6 +90,8 @@ class TrainingListPageTests(TrainingFixtureMixin, TestCase):
                     self.assertEqual(columns[:2], ["title", "implementation_audience"])
                     self.assertContains(response, "实施对象")
                     self.assertContains(response, "网络系统管理选手")
+                    self.assertContains(response, f'<a class="link link-primary" href="{detail_url}">{plan.title}</a>', html=True)
+                    self.assertContains(response, f'href="{detail_url}"', count=1)
 
     def test_plan_status_filter_matches_displayed_status_at_date_boundary(self):
         cycle = self.cycle()

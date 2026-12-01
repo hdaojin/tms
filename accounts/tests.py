@@ -293,10 +293,12 @@ class UserListRoleColumnTests(TestCase):
 		)
 		roles_column_index = headers.index('角色')
 		activation_column_index = headers.index('激活')
-		self.assertLess(activation_column_index, headers.index('操作'))
+		self.assertNotIn('操作', headers)
 
-		name_cell = soup.find('td', string='李教练')
-		self.assertIsNotNone(name_cell)
+		name_link = soup.find('a', string='李教练')
+		self.assertIsNotNone(name_link)
+		self.assertEqual(name_link['href'], reverse('accounts:user_detail', args=[self.coach.pk]))
+		name_cell = name_link.find_parent('td')
 		self.assertIn('text-center', name_cell.get('class', []))
 		self.assertIn('align-middle', name_cell.get('class', []))
 
@@ -448,6 +450,9 @@ class AccountPermissionBundleAccessTests(TestCase):
 
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, '用户列表')
+		detail_url = reverse('accounts:user_detail', args=[user.pk])
+		self.assertContains(response, f'<a class="link link-primary" href="{detail_url}">未填写姓名</a>', html=True)
+		self.assertContains(response, f'href="{detail_url}"', count=1)
 
 	def test_role_list_allows_access_via_view_all_profiles_bundle(self):
 		user = User.objects.create_user('role-viewer', password='testpass123')

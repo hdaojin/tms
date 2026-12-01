@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef
 from django.http import FileResponse, Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -8,7 +9,9 @@ from django.views.generic import CreateView, DetailView, FormView, TemplateView,
 from django_tables2 import SingleTableView
 
 from assessments.models import AssessmentModule, AssessmentParticipant, CompetitionRole
-from assessments.selectors import visible_assessment_modules_for, visible_assessments_for, assessments_in_scope_for
+from assessments.selectors import (
+    assessments_in_scope_for, visible_assessment_modules_for, visible_assessment_participants_for, visible_assessments_for,
+)
 from assessments.tables import AssessmentParticipantTable
 from core.utils.breadcrumbs import breadcrumb_link
 from core.utils.mixins import TitleMixin
@@ -202,7 +205,10 @@ class ScoringSchemeDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
                 participants = participant_scope.select_related("assessment", "role")
             else:
                 participants = participant_scope.filter(user=self.request.user).select_related("assessment", "role")
-        participant_table = AssessmentParticipantTable(participants)
+        visible_participants = visible_assessment_participants_for(self.request.user)
+        participant_table = AssessmentParticipantTable(participants.annotate(
+            can_view_participant_detail=Exists(visible_participants.filter(pk=OuterRef("pk"))),
+        ))
         context["aspect_table"] = aspect_table
         context["participant_table"] = participant_table
         context["can_add_participant"] = assessments_in_scope_for(self.request.user, "assessments.add_assessmentparticipant").filter(pk=self.object.assessment_module.assessment_id).exists()
