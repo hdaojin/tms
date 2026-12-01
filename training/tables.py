@@ -51,7 +51,7 @@ class TrainingPlanTable(BaseTable):
 
     class Meta(BaseTable.Meta):
         model = TrainingPlan
-        fields = ["title", "training_cycle", "start_date", "end_date", "status", "actions"]
+        fields = ["title", "implementation_audience", "training_cycle", "start_date", "end_date", "status", "actions"]
 
 
 class TrainingTaskTable(BaseTable):

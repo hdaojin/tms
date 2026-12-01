@@ -100,6 +100,27 @@ render_caddy_site "${TEMPLATE_DIR_FROM_SCRIPT}/tms.caddy"
     assert "media-private" not in result.stdout
 
 
+def test_additional_domains_share_the_same_caddy_site():
+    result = bash_run('''
+source "$1"
+TMS_DOMAIN=tms.itnsa.cn
+TMS_ADDITIONAL_DOMAINS="outside.itnsa.cn"
+TMS_TLS_MODE=acme-sh
+render_caddy_site "$(dirname "$1")/../deploy/production/tms.caddy"
+''')
+    assert result.stdout.startswith("tms.itnsa.cn, outside.itnsa.cn {")
+    assert result.stdout.count("reverse_proxy ") == 1
+
+
+def test_additional_domain_rejects_caddy_config_injection():
+    result = bash_run('''
+source "$1"
+TMS_ADDITIONAL_DOMAINS='outside.itnsa.cn { import'
+render_caddy_site "$(dirname "$1")/../deploy/production/tms.caddy"
+''', check=False)
+    assert result.returncode != 0
+
+
 def test_invalid_tls_mode_is_rejected():
     result = bash_run('source "$1"; TMS_TLS_MODE=internal; validate_tls_config', check=False)
     assert result.returncode != 0
@@ -645,6 +666,9 @@ if validate_certificate_pair "$work/cert.pem" "$work/key.pem"; then exit 10; fi
 export SSL_CERT_FILE="$work/cert.pem"
 if command -v cygpath >/dev/null; then export SSL_CERT_FILE="$(cygpath -m "$SSL_CERT_FILE")"; fi
 validate_certificate_pair "$work/cert.pem" "$work/key.pem"
+TMS_ADDITIONAL_DOMAINS=outside.itnsa.cn
+if validate_certificate_pair "$work/cert.pem" "$work/key.pem"; then exit 14; fi
+TMS_ADDITIONAL_DOMAINS=''
 TMS_DOMAIN=wrong.itnsa.cn
 if validate_certificate_pair "$work/cert.pem" "$work/key.pem"; then exit 11; fi
 TMS_DOMAIN=test.itnsa.cn

@@ -3,6 +3,8 @@
 # /etc/tms/tms.env and /etc/tms/migrate.env, which tms-deploy creates.
 
 TMS_DOMAIN=test.itnsa.cn
+# Additional hostnames served by the same Caddy site, separated by spaces.
+TMS_ADDITIONAL_DOMAINS=""
 TMS_GIT_URL=git@github.com:hdaojin/tms.git
 TMS_GIT_REVISION=develop
 

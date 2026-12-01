@@ -39,6 +39,7 @@ readonly CERT_DIR="/etc/caddy/certs/tms"
 readonly CERT_INCOMING="/var/lib/tms-acme/incoming"
 
 TMS_DOMAIN="test.itnsa.cn"
+TMS_ADDITIONAL_DOMAINS=""
 TMS_GIT_URL="git@github.com:hdaojin/tms.git"
 TMS_GIT_REVISION="develop"
 TMS_DEPLOY_USER="ecs-user"
@@ -152,6 +153,10 @@ safe_source_config() {
     validate_identifier "${TMS_DB_MIGRATOR}"
     validate_identifier "${TMS_DB_APP}"
     [[ "${TMS_DOMAIN}" =~ ^[A-Za-z0-9.-]+$ ]] || die "非法域名：${TMS_DOMAIN}"
+    local domain
+    for domain in ${TMS_ADDITIONAL_DOMAINS}; do
+        [[ "${domain}" =~ ^[A-Za-z0-9.-]+$ && "${domain}" != "${TMS_DOMAIN}" ]] || die "非法或重复的附加域名：${domain}"
+    done
     [[ "${TMS_DEPLOY_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "非法部署用户名。"
     [[ "${TMS_APP_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "非法应用用户名。"
     [[ "${TMS_APP_GROUP}" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "非法应用组名。"
@@ -206,6 +211,11 @@ render_caddy_site() {
     local tls_directive='# Caddy Automatic HTTPS' template="${1:-${TEMPLATE_DIR}/tms.caddy}"
     local auth_matcher='@tms_basic_auth path *' trusted_cidrs
     local auth_import='import /etc/caddy/tms-basic-auth.caddy'
+    local domains="${TMS_DOMAIN}" domain
+    for domain in ${TMS_ADDITIONAL_DOMAINS}; do
+        [[ "${domain}" =~ ^[A-Za-z0-9.-]+$ && "${domain}" != "${TMS_DOMAIN}" ]] || die "非法或重复的附加域名：${domain}"
+        domains+=", ${domain}"
+    done
     if [[ -n "${TMS_BASIC_AUTH_TRUSTED_CIDRS}" ]]; then
         trusted_cidrs="$(basic_auth_policy)" || return 1
         auth_matcher="@tms_basic_auth not remote_ip ${trusted_cidrs}"
@@ -217,21 +227,23 @@ render_caddy_site() {
         auth_matcher=''
         auth_import=''
     fi
-    sed -e "s/@@DOMAIN@@/${TMS_DOMAIN}/g" -e "s/@@BIND@@/${TMS_BIND}/g" \
+    sed -e "s/@@DOMAIN@@/${domains}/g" -e "s/@@BIND@@/${TMS_BIND}/g" \
         -e "s|@@AUTH_MATCHER@@|${auth_matcher}|g" \
         -e "s|@@AUTH_IMPORT@@|${auth_import}|g" \
         -e "s|@@TLS_DIRECTIVE@@|${tls_directive}|g" "${template}"
 }
 
 validate_certificate_pair() {
-    local fullchain="$1" key="$2" cert_public key_public
-    openssl x509 -in "${fullchain}" -noout -checkhost "${TMS_DOMAIN}" >/dev/null || return 1
+    local fullchain="$1" key="$2" cert_public key_public domain
+    for domain in "${TMS_DOMAIN}" ${TMS_ADDITIONAL_DOMAINS}; do
+        openssl x509 -in "${fullchain}" -noout -checkhost "${domain}" >/dev/null || return 1
+        openssl verify -purpose sslserver -verify_hostname "${domain}" \
+            -untrusted "${fullchain}" "${fullchain}" >/dev/null || return 1
+    done
     openssl x509 -in "${fullchain}" -noout -checkend 86400 >/dev/null || return 1
     cert_public="$(openssl x509 -in "${fullchain}" -pubkey -noout | openssl pkey -pubin -outform DER | sha256sum)" || return 1
     key_public="$(openssl pkey -in "${key}" -passin pass: -pubout -outform DER | sha256sum)" || return 1
     [[ "${cert_public}" == "${key_public}" ]] || return 1
-    openssl verify -purpose sslserver -verify_hostname "${TMS_DOMAIN}" \
-        -untrusted "${fullchain}" "${fullchain}" >/dev/null || return 1
 }
 
 check_external_certificate() {

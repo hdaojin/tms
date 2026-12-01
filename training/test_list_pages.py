@@ -74,6 +74,22 @@ class TrainingListPageTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(reverse("training:cycle_list"), {"q": self.project.name})
         self.assertEqual(self.table_ids(response), {active.pk, unrelated.pk, TrainingCycle.objects.get(code="PLANNING").pk})
 
+    def test_plan_list_displays_implementation_audience_after_title(self):
+        plan = self.plan(self.cycle(), "专项训练计划")
+        plan.implementation_audience = "网络系统管理选手"
+        plan.save(update_fields=["implementation_audience", "updated_at"])
+        plan.schedulers.add(self.manager)
+        url = reverse("training:plan_list")
+
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 1, 10)):
+            for scope in ({}, {"scope": "all"}):
+                with self.subTest(scope=scope):
+                    response = self.client.get(url, scope)
+                    columns = list(response.context["table"].columns.names())
+                    self.assertEqual(columns[:2], ["title", "implementation_audience"])
+                    self.assertContains(response, "实施对象")
+                    self.assertContains(response, "网络系统管理选手")
+
     def test_plan_status_filter_matches_displayed_status_at_date_boundary(self):
         cycle = self.cycle()
         past_draft = self.plan(cycle, "过期未发布", end_date=date(2026, 1, 9))

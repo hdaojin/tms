@@ -412,6 +412,7 @@ NAT 场景需要配置相应端口转发。仅允许出站连接、或公网 DNS
 
 ```bash
 TMS_DOMAIN=tms.itnsa.cn
+TMS_ADDITIONAL_DOMAINS="outside.itnsa.cn"
 TMS_DEPLOY_USER=demo
 TMS_TLS_MODE=acme-sh
 TMS_ACME_USER=demo
@@ -420,7 +421,11 @@ TMS_ACME_DOMAIN=tms.itnsa.cn
 TMS_ACME_ECC=1
 ```
 
-`TMS_ACME_DOMAIN` 是 acme.sh 保存订单的主域名，可以与站点域名不同，但证书 SAN 必须覆盖 `TMS_DOMAIN`。
+`TMS_ADDITIONAL_DOMAINS` 可选，以空格分隔附加域名；这些域名与主域名共用同一套 Caddy 路由和认证规则。证书 SAN 必须覆盖主域名及所有附加域名，部署和证书续期安装时会逐一检查。首次安装使用自动生成的环境文件时，仍须按实际入口配置 `ALLOWED_HOSTS` 和 `CSRF_TRUSTED_ORIGINS`，包括非标准端口。
+
+已有单独 Caddy 站点配置了相同附加域名时，不能同时保留两个站点绑定。安装新版部署工具并设置附加域名前，先安排迁移：备份原站点配置，在维护窗口移除重复绑定，验证配置和两个入口后再完成切换。普通部署不会自动删除额外站点。
+
+`TMS_ACME_DOMAIN` 是 acme.sh 保存订单的主域名，可以与站点域名不同。
 ECDSA 证书设置 `TMS_ACME_ECC=1`；已有 RSA 证书设置为 `0`。
 站点域名和证书模式应在首次部署前确定；现有部署更换域名还须单独同步运行环境的 `ALLOWED_HOSTS` 和 CSRF origins。
 
