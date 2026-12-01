@@ -13,14 +13,18 @@ from django.contrib.auth.decorators import login_not_required, login_required
 from django.contrib.auth.decorators import permission_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseForbidden, HttpResponseNotFound
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils.http import content_disposition_header
 from django.views.decorators.cache import never_cache
 
+from core.documents import DocumentBusy, DocumentError, DocumentRenderError, generate_document_pdf
 from core.file_preview import build_inline_preview_response
 from core.utils.breadcrumbs import breadcrumb_link, build_breadcrumbs
 
+from .documents import build_note_document
 from .models import NoteRepo
 from .paths import (
     InvalidNotePathError,
@@ -31,6 +35,7 @@ from .paths import (
 from .permissions import NoteRepoReadAccess, can_access_note_repo, get_note_repo_read_access
 from .selectors import note_repo_directory_exists
 from .utils import (
+    NoteContent,
     get_readme_navigation,
     normalize_repo_name,
     render_note_markdown,
@@ -91,6 +96,25 @@ def _cache_key(repo: NoteRepo, slug: str, path: Path) -> str:
     signature = f"{repo.updated_at.isoformat()}:{repo.relative_path}:{modified_ns}"
     digest = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:20]
     return f"notes:{repo.slug}:{slug}:{digest}"
+
+
+def _download_note_pdf(
+    note: NoteContent, repo_root: Path, title: str, metadata: list[tuple[str, str]],
+) -> HttpResponse:
+    try:
+        pdf = generate_document_pdf(lambda: build_note_document(note, repo_root, title, metadata))
+    except DocumentBusy as exc:
+        return HttpResponse(str(exc), status=429, content_type="text/plain; charset=utf-8")
+    except (DocumentError, ValidationError) as exc:
+        message = exc.messages[0] if isinstance(exc, ValidationError) else str(exc)
+        return HttpResponse(message, status=400, content_type="text/plain; charset=utf-8")
+    except DocumentRenderError as exc:
+        logger.warning("Note PDF render failed: repo=%s slug=%s", note.repo, note.slug, exc_info=True)
+        return HttpResponse(str(exc), status=503, content_type="text/plain; charset=utf-8")
+
+    response = HttpResponse(pdf, content_type="application/pdf")
+    response.headers["Content-Disposition"] = content_disposition_header(True, f"{note.source_path.stem}.pdf")
+    return response
 
 
 @login_required
@@ -168,9 +192,19 @@ def note_detail_view(
         break
 
     meta = note.meta if isinstance(note.meta, dict) else {}
+    title = str(meta.get("task") or "").strip() or current_note_title or path.stem
+    metadata = [
+        (label, value)
+        for key, label in (("author", "作者"), ("created_at", "创建"), ("updated_at", "更新"), ("module", "模块"))
+        if (value := str(meta.get(key) or "").strip())
+    ]
+    if request.method in {"GET", "HEAD"} and request.GET.get("download") == "pdf":
+        return _note_read_response(_download_note_pdf(note, repo_root, title, metadata))
+
     context = {
         "note": note,
         "meta": meta,
+        "note_metadata": metadata,
         "repo": safe_repo,
         "repo_title": repo_obj.title or safe_repo,
         "notes_root_name": Path(settings.NOTES_ROOT).name,
@@ -179,7 +213,7 @@ def note_detail_view(
         "meta_parse_error_message": meta.get("_parse_error_message"),
         "prev_note": prev_note,
         "next_note": next_note,
-        "title": meta.get("task", current_note_title),
+        "title": title,
         "title_icon": "icon-[tabler--book]",
         "toc_html": note.toc_tokens,
         "readme_toc_html": readme_navigation.html,

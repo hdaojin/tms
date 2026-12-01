@@ -16,6 +16,7 @@ from django.test import RequestFactory, TestCase, TransactionTestCase, override_
 from django.urls import reverse
 from PIL import Image
 
+from core.documents import DocumentBusy, DocumentError, DocumentRenderError, render_document_html
 from notes.admin import NoteRepoAdmin
 from notes.models import NoteRepo
 from notes.paths import (
@@ -376,6 +377,109 @@ class NoteViewTests(TestCase):
             reverse("notes:note_detail", args=["course", "one"]),
             reverse("note_asset", args=["course", "assets/diagram.png"]),
         )
+
+    @patch("notes.views.generate_document_pdf")
+    def test_download_note_uses_metadata_and_printable_content(self, generate_pdf):
+        generate_pdf.return_value = b"%PDF-1.7\n"
+        self.client.force_login(self.allowed_user)
+        (self.repo_root / "one.md").write_text(
+            """---
+task: 网络配置
+author: 甲 <乙>
+created_at: 2026-11-29
+module: Linux
+internal: 不显示
+---
+
+## 配置说明
+
+![本地图](assets/diagram.png)
+
+![缺失图](assets/missing.png)
+
+![外链图](https://example.com/remote.png)
+
+```mermaid
+graph TD
+  A --> B
+```
+
+<details>
+<summary>参考答案</summary>
+
+折叠内容
+</details>
+""",
+            encoding="utf-8",
+        )
+        _, detail, _ = self._read_urls()
+        self.assertContains(self.client.get(detail), 'href="?download=pdf"')
+        response = self.client.get(f"{detail}?download=pdf")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="one.pdf"')
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["X-Robots-Tag"], "noindex, nofollow")
+        self.assertTrue(response.content.startswith(b"%PDF-"))
+        build_document = generate_pdf.call_args.args[0]
+        html = BeautifulSoup(render_document_html(build_document()), "html.parser")
+        self.assertEqual(html.title.text, "网络配置")
+        self.assertEqual(
+            [field.text for field in html.select(".document-body small")],
+            ["作者：甲 <乙>", "创建：2026-11-29", "模块：Linux"],
+        )
+        self.assertNotIn("不显示", html.get_text())
+        self.assertIn("缺失图（未嵌入）", html.get_text())
+        self.assertIn("外链图（未嵌入）", html.get_text())
+        self.assertEqual(len(html.find_all("img")), 1)
+        self.assertTrue(html.img["src"].startswith("data:image/png;"))
+        self.assertIn("A --> B", html.select_one("pre code").text)
+        self.assertTrue(html.details.has_attr("open"))
+        self.assertIn("折叠内容", html.details.text)
+
+    @patch("notes.views.generate_document_pdf")
+    def test_readme_download_follows_repository_access(self, generate_pdf):
+        generate_pdf.return_value = b"%PDF-1.7\n"
+        index, detail, _ = self._read_urls()
+        url = f"{index}?download=pdf"
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(self.denied_user)
+        self.assertEqual(self.client.get(f"{detail}?download=pdf").status_code, 403)
+        generate_pdf.assert_not_called()
+
+        self.client.logout()
+        self.note_repo.allow_anonymous_access = True
+        self.note_repo.save(update_fields=["allow_anonymous_access"])
+        self.assertContains(self.client.get(index), 'href="?download=pdf"')
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="README.pdf"')
+        html = BeautifulSoup(render_document_html(generate_pdf.call_args.args[0]()), "html.parser")
+        self.assertIsNone(html.select_one(".document-body small"))
+        self.assertIsNone(html.select_one(".document-meta"))
+
+        self.note_repo.allow_anonymous_access = False
+        self.note_repo.save(update_fields=["allow_anonymous_access"])
+        self.assertEqual(self.client.get(url).status_code, 302)
+        generate_pdf.assert_called_once()
+
+    @patch("notes.views.generate_document_pdf")
+    def test_note_download_reports_renderer_errors(self, generate_pdf):
+        self.client.force_login(self.allowed_user)
+        _, detail, _ = self._read_urls()
+        for error, status in (
+            (DocumentError("笔记正文超过 PDF 转换大小限制。"), 400),
+            (DocumentBusy("已有文档正在转换，请稍后重试。"), 429),
+            (DocumentRenderError("PDF 渲染需要 Linux 环境。"), 503),
+        ):
+            with self.subTest(status=status):
+                generate_pdf.side_effect = error
+                response = self.client.get(f"{detail}?download=pdf")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response["Content-Type"], "text/plain; charset=utf-8")
+                self.assertEqual(response.text, str(error))
+                self.assertIn("no-store", response["Cache-Control"])
+                self.assertNotIn("Content-Disposition", response.headers)
 
     def test_anonymous_public_read_and_immediate_revocation(self):
         self.note_repo.allow_anonymous_access = True

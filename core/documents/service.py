@@ -1,4 +1,5 @@
 import base64
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -69,9 +70,11 @@ def render_document_html(document: DocumentInput) -> str:
     return html
 
 
-def generate_document_pdf(document: DocumentInput) -> bytes:
+def generate_document_pdf(document: DocumentInput | Callable[[], DocumentInput]) -> bytes:
     """Render a PDF without creating a file or retaining document data."""
     with render_slot() as lock:
+        if callable(document):
+            document = document()
         html, template, images = _render_document(document, for_pdf=True)
         styles = []
         try:
