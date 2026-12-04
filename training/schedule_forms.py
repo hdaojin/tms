@@ -4,7 +4,7 @@ from django.urls import reverse
 
 from core.utils.forms import StyledFormMixin
 from core.forms import MultipleFileField
-from core.uploads import TRAINING_ATTACHMENT_UPLOAD_SPEC
+from core.uploads import TRAINING_TASK_ATTACHMENT_UPLOAD_SPEC
 from meetings.widgets import RecipientSelect
 from standards.models import Skill, TechnicalDomain
 
@@ -108,7 +108,7 @@ class SlotScheduleForm(StyledFormMixin, forms.Form):
 
 
 class SlotTaskForm(StyledFormMixin, forms.ModelForm):
-    attachments = MultipleFileField(label="教练任务附件", required=False, upload_spec=TRAINING_ATTACHMENT_UPLOAD_SPEC)
+    attachments = MultipleFileField(label="教练任务附件", required=False, upload_spec=TRAINING_TASK_ATTACHMENT_UPLOAD_SPEC)
     reason = forms.CharField(label="调整原因和实际执行情况", required=False)
     full_task_form = forms.BooleanField(required=False, initial=True, widget=forms.HiddenInput)
     subtask_titles = forms.Field(label="子任务", widget=SubtaskInputs, required=False)

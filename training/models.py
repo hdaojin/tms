@@ -14,6 +14,7 @@ from core.uploads import (
     PrivateMediaStorage,
     TRAINING_ATTACHMENT_UPLOAD_SPEC,
     TRAINING_LOG_UPLOAD_SPEC,
+    TRAINING_TASK_ATTACHMENT_UPLOAD_SPEC,
     UploadSignatureValidator,
 )
 from .log_files import TrainingLogStorage
@@ -552,7 +553,7 @@ class TrainingScheduleChange(TimestampedModel):
 
 class TrainingChangeAttachment(TimestampedModel):
     change = models.ForeignKey(TrainingScheduleChange, on_delete=models.PROTECT, related_name="attachments", verbose_name="调整申请")
-    file = models.FileField("待审批任务附件", storage=training_storage, upload_to=training_upload_path, validators=[*TRAINING_ATTACHMENT_UPLOAD_SPEC.validators(), UploadSignatureValidator()])
+    file = models.FileField("待审批任务附件", storage=training_storage, upload_to=training_upload_path, validators=[*TRAINING_TASK_ATTACHMENT_UPLOAD_SPEC.validators(), UploadSignatureValidator()])
     original_filename = models.CharField("原始文件名", max_length=255)
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, verbose_name="上传者")
 
@@ -828,7 +829,7 @@ class TrainingTaskAttachment(models.Model):
         "文件",
         storage=training_storage,
         upload_to=training_upload_path,
-        validators=[*TRAINING_ATTACHMENT_UPLOAD_SPEC.validators(), UploadSignatureValidator()],
+        validators=[*TRAINING_TASK_ATTACHMENT_UPLOAD_SPEC.validators(), UploadSignatureValidator()],
     )
     original_filename = models.CharField("原始文件名", max_length=255)
     uploaded_by = models.ForeignKey(
