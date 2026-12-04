@@ -2,6 +2,7 @@
 {% block content %}
 <div class="card border border-base-300 bg-base-100 shadow-sm">
   <div class="card-body">
+    {% include "training/partials/log_completion_required.html" %}
     {% if existing %}
       <p>该训练日已有正式日志。</p>
       {% if perms.training.view_traininglog %}<a class="link" href="{{ existing_url }}">查看日志</a>{% endif %}
@@ -13,8 +14,10 @@
         <div class="grid gap-3 sm:grid-cols-2">
           {% for field in day_form %}{% include "components/field.html" %}{% endfor %}
         </div>
-        <button class="btn btn-primary">编写所选日期的日志</button>
-        <a class="btn btn-outline" href="{{ history_upload_url }}">上传已写好的历史日志</a>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn btn-primary" type="submit" name="log_mode" value="write">在线编写</button>
+          <button class="btn btn-outline" type="submit" name="log_mode" value="upload">上传已写好的文件</button>
+        </div>
       </form>
     {% endif %}
   </div>

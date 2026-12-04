@@ -10,7 +10,6 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
-from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
 
@@ -23,9 +22,9 @@ from .selectors import (
     log_plan_choices, log_plan_is_ongoing, training_log_list_plans_for,
     training_logs_deletable_by, training_logs_visible_to,
 )
+from .training_return import log_filter_query
 
 SALT = "training.log-deletion"
-RETURN_PARAMS = {"q", "plan", "date_from", "date_to", "member_role", "sort", "page"}
 
 
 class LogFilterForm(StyledFormMixin, forms.Form):
@@ -117,12 +116,9 @@ def _require_manager(actor):
 
 
 def log_list_return_url(query):
-    params = QueryDict(query).copy()
-    for key in list(params):
-        if key not in RETURN_PARAMS:
-            del params[key]
     url = reverse("training:log_list")
-    return url + ("?" + params.urlencode() if params else "")
+    filters = log_filter_query("list", query)
+    return f"{url}?{filters}" if filters else url
 
 
 def _logs(actor, ids, *, lock=False):

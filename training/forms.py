@@ -57,10 +57,13 @@ class TrainingLogTemplateForm(StyledFormMixin, forms.ModelForm):
 
 
 class TrainingLogStatisticsForm(forms.Form):
+    STATUSES = (("missing", "仅看欠交"),)
+
     plan = forms.ModelChoiceField(label="训练计划", queryset=TrainingPlan.objects.none(), required=False)
     q = forms.CharField(label="搜索人员", max_length=100, required=False)
     date_from = forms.DateField(label="训练日期从", required=False)
     date_to = forms.DateField(label="训练日期至", required=False)
+    status = forms.ChoiceField(label="提交状态", choices=STATUSES, required=False)
 
     def __init__(self, *args, plans, **kwargs):
         super().__init__(*args, **kwargs)
@@ -532,6 +535,7 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
                 self.fields["training_cycle"].empty_label = "未设置有效的当前周期，请联系管理员"
                 self.fields["training_cycle"].help_text = "当前周期由管理员设置；其他周期的日志请使用历史补交入口。"
             else:
+                self.fields["training_cycle"].empty_label = "请选择训练周期"
                 self.fields["training_cycle"].queryset = TrainingCycle.objects.filter(
                     members__user=self.author,
                     status__in=[TrainingCycle.Status.ACTIVE, TrainingCycle.Status.COMPLETED],

@@ -13,9 +13,9 @@
     <div class="flex flex-col gap-4 rounded-box border border-base-300 bg-base-100 p-4 sm:flex-row sm:items-start sm:justify-between">
       <div class="min-w-0">
         <a class="link link-hover inline-flex items-center gap-1 text-sm text-base-content/70"
-           href="{{ file_preview.source_url }}">
+           href="{{ file_back_url|default:file_preview.source_url }}">
           <span class="icon-[tabler--arrow-left] size-4" aria-hidden="true"></span>
-          返回{{ file_preview.source_label }}
+          返回{{ file_back_label|default:file_preview.source_label }}
         </a>
         <h2 class="mt-2 break-all text-xl font-semibold">{{ file_preview.filename }}</h2>
         {% if file_preview.title %}

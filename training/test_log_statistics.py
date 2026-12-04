@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
@@ -109,7 +111,9 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(self.url, {"plan": self.plan.pk, "date_from": self.first.isoformat(),
                                               "date_to": self.first.isoformat()})
         url = training_day_url("training:log_ai_start", self.cycle_obj.pk, self.first)
-        self.assertContains(response, f'href="{url.replace("&", "&amp;")}">张三</a>', count=1)
+        links = BeautifulSoup(response.content, "html.parser").find_all("a", string="补交训练日志")
+        self.assertEqual(len(links), 1)
+        self.assertTrue(links[0]["href"].startswith(f"{url}&"))
         self.assertEqual(response.context["rows"][0]["unsubmitted_competitors"].count("张三"), 2)
 
     def test_personal_scope_and_forged_plan(self):
@@ -190,7 +194,25 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(self.url, {"plan": self.plan.pk})
         self.assertEqual(response.context["selected_plan"], self.plan)
         self.assertEqual([p["user_id"] for p in response.context["people"]], [optional.pk])
-        self.assertContains(response, "已交 2 份 / 应交 0 份")
+        self.assertEqual(response.context["people"][0]["extra_submitted"], 2)
+
+    def test_nonrequired_submission_does_not_cover_a_missing_required_date(self):
+        self.grant("view_all_traininglog")
+        optional = User.objects.create_user("optional_coach", last_name="陈", first_name="二")
+        slot = self.day(self.first, optional, period="afternoon")
+        slot.coaches_all = True
+        slot.save(update_fields=["coaches_all"])
+        self.day(self.second, optional, period="afternoon")
+        self.log(optional, self.first)
+        response = self.client.get(self.url, {"plan": self.plan.pk, "q": "陈二", "status": "missing"})
+        person, = response.context["people"]
+        self.assertEqual((person["count"], person["required_submitted"], person["extra_submitted"]), (1, 0, 1))
+        self.assertEqual((person["expected"], person["missing"], person["missing_dates"]), (1, 1, [self.second]))
+        row, = response.context["rows"]
+        self.assertEqual(row["date"], self.second)
+        self.assertEqual(row["unsubmitted_coaches"], ["陈二"])
+        self.assertNotContains(response, "已提交教练")
+        self.assertContains(response, f'href="#log-day-{self.second.isoformat()}"')
 
     def test_early_reading_assignments_do_not_supply_historical_competitors(self):
         self.grant("view_all_traininglog")
@@ -234,6 +256,13 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.assertEqual([p["name"] for p in row["submitted_competitors"]], ["张三"])
         self.assertEqual(row["unsubmitted_competitors"], [])
         self.assertEqual(row["unsubmitted_coaches"], ["李四"])
+        person = next(person for person in response.context["people"] if person["user_id"] == self.user.pk)
+        self.assertEqual((person["expected"], person["missing"], person["pending_dates"]), (0, 0, [self.first]))
+        self.assertEqual((person["count"], person["extra_submitted"]), (1, 0))
+        roster_url = reverse("training:historical_rosters", args=[legacy.pk])
+        self.assertNotContains(response, roster_url)
+        self.grant("view_trainingplan", "change_trainingplan")
+        self.assertContains(self.client.get(self.url, {"plan": legacy.pk}), f'href="{roster_url}"')
 
     def test_incomplete_roster_only_marks_affected_expected_counts_as_unknown(self):
         self.grant("view_all_traininglog")
@@ -242,9 +271,8 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         slot = legacy.schedule_days.create(date=self.first, schedule_published_at=timezone.now()).slots.create(period="morning", kind="general")
         slot.coaches.add(self.coach, self.student)
         response = self.client.get(self.url, {"plan": legacy.pk})
-        self.assertContains(response, "已交 0 份 / 应交待核定")
-        self.assertContains(response, "已交 0 份 / 应交 1 份")
-        self.assertEqual({p["name"]: p["expected"] for p in response.context["people"]}, {"李四": 1, "王五": None})
+        self.assertEqual({p["name"]: p["expected"] for p in response.context["people"]}, {"李四": 1, "王五": 1})
+        self.assertEqual({p["name"]: p["pending_dates"] for p in response.context["people"]}, {"李四": [], "王五": [self.first]})
         self.assertEqual(response.context["rows"][0]["unsubmitted_coaches"], ["李四", "王五"])
 
     def test_historical_roster_confirmation_revocation_and_empty_roster(self):
@@ -330,24 +358,27 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(first["submitted_coaches"][0]["log_id"], log.pk)
         self.assertEqual(first["unsubmitted_competitors"], ["王五"])
         self.assertEqual(first["unsubmitted_coaches"], ["李四"])
-        self.assertEqual(result["people"][0]["count"], 2)
-        self.assertEqual(result["people"][0]["expected"], 3)
+        person = next(person for person in result["people"] if person["user_id"] == self.user.pk)
+        self.assertEqual(person["count"], 2)
+        self.assertEqual(person["expected"], 3)
+        self.assertEqual(person["required_submitted"], 2)
         self.assertEqual(training_log_submission_statistics(self.user, plan=overlap)["people"][0]["count"], 1)
 
-    def test_filters_share_scope_in_chart_and_daily_table(self):
+    def test_filters_share_scope_in_summary_and_daily_table(self):
         self.grant("view_all_traininglog")
         self.log(self.user, self.second)
         response = self.client.get(
             self.url, {"q": "zs", "date_from": self.second.isoformat()}, headers={"HX-Request": "true"},
         )
         self.assertContains(response, "张三")
-        self.assertContains(response, "已交 1 份 / 应交 1 份")
+        self.assertContains(response, "应交中已交")
         self.assertContains(response, "未提交教练")
         self.assertNotContains(response, "重叠计划可各自计入同一份日志")
         self.assertNotContains(response, "王五")
         self.assertNotContains(response, "list-filter-search")
         self.assertEqual([row["date"] for row in response.context["rows"]], [self.second])
         self.assertEqual([p["count"] for p in response.context["people"]], [1])
+        self.assertEqual([p["required_submitted"] for p in response.context["people"]], [1])
         self.assertEqual(response.context["rows"][0]["unsubmitted_coaches"], [])
         for params in (
             {"date_from": "not a date"}, {"date_from": self.second, "date_to": self.first}, {"plan": "invalid"},
@@ -359,9 +390,16 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
 
     def test_permission_navigation_and_detail_links(self):
         detail = reverse("training:log_detail", args=[self.log(self.user, self.first).pk])
-        self.assertNotContains(self.client.get(self.url), f'href="{detail}"')
+        query = {"plan": self.plan.pk, "q": "张三", "date_from": self.first.isoformat()}
+        self.assertNotContains(self.client.get(self.url, query), f'href="{detail}')
         self.grant("view_traininglog")
-        self.assertContains(self.client.get(self.url), f'href="{detail}"')
+        response = self.client.get(self.url, query)
+        link = response.context["rows"][0]["submitted_competitors"][0]["detail_url"]
+        self.assertEqual(urlsplit(link).path, detail)
+        self.assertEqual(parse_qs(urlsplit(link).query)["log_from"], ["stats"])
+        returned = self.client.get(link)
+        self.assertEqual(returned.context["file_back_url"], f"{self.url}?{urlencode(query)}")
+        self.assertEqual(returned.context["breadcrumbs"][-2].label, "训练日志提交统计")
 
         def statistics_entries():
             return [

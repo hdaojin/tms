@@ -87,8 +87,8 @@
         {% endfor %}</ul>
       {% endif %}
       <div class="flex flex-wrap items-center gap-3">
-        {% if editable %}<button type="submit" class="btn btn-primary">保存当天完成情况</button>{% endif %}
-        <a class="btn btn-outline" href="{% if training_return_url %}{{ training_return_url }}{% else %}{% url 'training:my_training' %}?date={{ day|date:'Y-m-d' }}{% endif %}">返回我的训练</a>
+        {% if editable %}<button type="submit" class="btn btn-primary">{% if resume_log_url %}保存并继续提交日志{% else %}保存当天完成情况{% endif %}</button>{% endif %}
+        <a class="btn btn-outline" href="{% if training_return_url %}{{ training_return_url }}{% else %}{% url 'training:my_training' %}?date={{ day|date:'Y-m-d' }}{% endif %}">返回{{ training_return_label|default:"我的训练" }}</a>
       </div>
     </div>
   </form>

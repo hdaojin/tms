@@ -1,5 +1,4 @@
 import json
-from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.contrib import messages
@@ -36,6 +35,7 @@ from .daily_progress import (
     daily_executions,
     day_fingerprint,
     expand_completion,
+    log_completion_url,
     log_completion_pending,
     save_day,
     training_day_url,
@@ -56,7 +56,7 @@ from .note_log_sources import build_note_draft, can_refresh_note_images
 from .scheduling import can_fill, visible_plans
 from .selectors import training_logs_visible_to, visible_training_tasks_for
 from .teaching_notes import task_note_route
-from .training_return import return_params, training_return, with_training_return
+from .training_return import log_return, training_return, with_log_return
 
 Status = TrainingLogGeneration.Status
 
@@ -68,10 +68,11 @@ def require_permissions(user, *permissions):
 
 def page(request, template, title, **context):
     parents = []
-    origin = training_return(request)
+    origin = log_return(request) or training_return(request)
     if origin:
         parents.append(origin)
         context["training_return_url"] = origin.url
+        context["training_return_label"] = origin.label
     elif request.user.has_perm("training.view_traininglog"):
         parents.append(breadcrumb_link("训练日志", "training:log_list"))
     return render(
@@ -122,6 +123,15 @@ def daily_progress(request):
     cycle, day = selection.cleaned_data["cycle"], selection.cleaned_data["training_date"]
     if validate_training_day(user, cycle, day).role != STUDENT:
         raise PermissionDenied
+    resume_url = ""
+    if user.has_perm("training.add_traininglog"):
+        match request.GET.get("log_next"):
+            case "write":
+                resume_url = training_day_url("training:log_ai_start", cycle.pk, day)
+            case "upload":
+                resume_url = training_upload_url(cycle.pk, day)
+        if resume_url:
+            resume_url = with_log_return(resume_url, request)
     executions = list(daily_executions(user, cycle, day))
     rows = []
     is_post = request.method == "POST"
@@ -211,6 +221,8 @@ def daily_progress(request):
                 error = "；".join(exc.messages)
             else:
                 messages.success(request, "已保存当天训练完成情况。")
+                if resume_url:
+                    return redirect(resume_url)
                 origin = training_return(request)
                 return redirect(origin.url if origin else f"{reverse('training:my_training')}?date={day.isoformat()}")
     return page(
@@ -220,6 +232,7 @@ def daily_progress(request):
         rows=rows,
         day=day,
         editable=editable,
+        resume_log_url=resume_url,
         day_form=day_form,
         issue_forms=issue_forms,
         needs_merge_confirmation=any(row["inconsistent"] for row in rows),
@@ -273,35 +286,40 @@ def start(request):
     values = (
         (request.POST if request.method == "POST" else None) if selecting_history else default_day_query(user, request)
     )
-    form = TrainingDayForm(values, user=user)
-    if selecting_history and not form.is_bound:
-        form.initial["training_date"] = timezone.localdate() - timedelta(days=1)
+    form = TrainingDayForm(values, user=user, history=selecting_history)
     existing = None
     error = ""
+    completion_required = False
+    completion_url = ""
     if form.is_valid():
         cycle, day = form.cleaned_data["cycle"], form.cleaned_data["training_date"]
         if history != (day < timezone.localdate()):
             error = "历史训练日请使用补交入口，日常编写仅支持今天。"
         else:
             existing = TrainingLog.objects.filter(author=user, training_cycle=cycle, training_date=day).first()
+            upload = selecting_history and request.method == "POST" and request.POST.get("log_mode") == "upload"
             if not existing and log_completion_pending(user, cycle.pk, day):
-                error = LOG_COMPLETION_REQUIRED
+                completion_required = True
+                completion_url = with_log_return(
+                    log_completion_url(user, cycle.pk, day, resume="upload" if upload else "write"), request,
+                )
             elif not existing:
                 if request.method == "POST" and selecting_history:
-                    return redirect(with_training_return(training_day_url("training:log_ai_start", cycle.pk, day), return_params(request.GET)))
+                    url = training_upload_url(cycle.pk, day) if upload else training_day_url("training:log_ai_start", cycle.pk, day)
+                    return redirect(with_log_return(url, request))
                 lookup = {"author": user, "cycle": cycle, "training_date": day}
                 if request.method == "POST" and request.POST.get("action") != "preview":
                     draft, _ = TrainingLogDraft.objects.get_or_create(**lookup)
                     if not (request.POST.get("action") or request.POST.get("generate_section")):
-                        return redirect(with_training_return(reverse("training:log_ai_draft", args=[draft.pk]), return_params(request.GET)))
+                        return redirect(with_log_return(reverse("training:log_ai_draft", args=[draft.pk]), request))
                     return draft_page(request, draft=draft)
                 draft = TrainingLogDraft.objects.filter(**lookup).first()
                 if draft:
                     if request.method == "POST" or request.GET.get("note_candidates") == "1":
                         return draft_page(request, draft=draft)
-                    return redirect(with_training_return(reverse("training:log_ai_draft", args=[draft.pk]), return_params(request.GET)))
+                    return redirect(with_log_return(reverse("training:log_ai_draft", args=[draft.pk]), request))
                 return draft_page(request, draft=TrainingLogDraft(**lookup))
-    if not history and not error and not existing:
+    if not history and not error and not existing and not completion_required:
         error = "请确认已设置进行中的当前训练周期。"
     if error:
         messages.error(request, error)
@@ -310,10 +328,11 @@ def start(request):
         "log_ai_start",
         "补交历史训练日志" if history else "编写训练日志",
         day_form=form if selecting_history else None,
-        history_upload_url=reverse("training:log_backfill") if selecting_history else "",
+        completion_required=LOG_COMPLETION_REQUIRED if completion_required else "",
+        completion_url=completion_url,
         existing=existing,
-        existing_url=with_training_return(
-            reverse("training:log_detail", args=[existing.pk]), return_params(request.GET),
+        existing_url=with_log_return(
+            reverse("training:log_detail", args=[existing.pk]), request,
         ) if existing else "",
     )
 
@@ -435,7 +454,7 @@ def draft_page(request, pk=None, *, draft=None):
     inline_edit = action == "edit" and bool(request.htmx)
     status_poll = request.method == "GET" and request.htmx and request.GET.get("generation_status") == "1"
     if draft.submitted_log_id:
-        url = with_training_return(reverse("training:log_detail", args=[draft.submitted_log_id]), return_params(request.GET))
+        url = with_log_return(reverse("training:log_detail", args=[draft.submitted_log_id]), request)
         return HttpResponse(headers={"HX-Redirect": url}) if inline_edit or status_poll else redirect(url)
     if status_poll and TrainingLogGeneration.objects.filter(
         draft=draft, status__in=log_generation.ACTIVE, status=request.GET.get("seen_status")
@@ -449,7 +468,14 @@ def draft_page(request, pk=None, *, draft=None):
         if action == "preview":
             return HttpResponse(error, status=400, content_type="text/plain; charset=utf-8")
         if status_poll:
-            return HttpResponse(headers={"HX-Redirect": with_training_return(request.path, return_params(request.GET))})
+            return HttpResponse(headers={"HX-Redirect": with_log_return(request.path, request)})
+        if error == LOG_COMPLETION_REQUIRED and not inline_edit:
+            return page(
+                request, "log_ai_start", "编写训练日志", completion_required=error,
+                completion_url=with_log_return(
+                    log_completion_url(request.user, draft.cycle_id, draft.training_date, resume="write"), request,
+                ),
+            )
         messages.error(request, error)
         if inline_edit:
             return render(request, "training/log_ai_draft.html#draft_editor", {"messages_oob": True})
@@ -523,7 +549,7 @@ def draft_page(request, pk=None, *, draft=None):
                 error = "；".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
         else:
             if success_url:
-                success_url = with_training_return(success_url, return_params(request.GET))
+                success_url = with_log_return(success_url, request)
                 if action == "image" and generation_values:
                     draft.refresh_from_db()
                     image_form = LogImageForm(available=available_progress_images(draft, current))
@@ -558,7 +584,7 @@ def draft_page(request, pk=None, *, draft=None):
                 result, omitted_images = candidate_sections(job, role, images)
     if status_poll:
         if not job or job.status == Status.REVIEW:
-            return HttpResponse(headers={"HX-Redirect": with_training_return(request.path, return_params(request.GET))})
+            return HttpResponse(headers={"HX-Redirect": with_log_return(request.path, request)})
         return render(
             request,
             "training/log_ai_draft.html#generation_status",
@@ -632,7 +658,7 @@ def draft_page(request, pk=None, *, draft=None):
         has_model=has_model,
         can_prepare=has_model and not (job and job.status in (*log_generation.ACTIVE, Status.READY, Status.REVIEW)),
         can_add_model=can_manage(request.user),
-        upload_url=training_upload_url(draft.cycle_id, draft.training_date),
+        upload_url=with_log_return(training_upload_url(draft.cycle_id, draft.training_date), request),
         expand_extras=bool(
             generation_form.errors or image_form.errors or action == "image" or (error and action == "prepare")
         ),

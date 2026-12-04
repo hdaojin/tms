@@ -46,7 +46,7 @@
 
   {% partial draft_editor %}
 </div>
-<script defer src="{% static 'js/training-log-editor.js' %}"></script>
+<script defer src="{% static 'js/training-log-editor.js' %}?v=draft-status"></script>
 {% if can_prepare %}<script defer src="{% static 'js/training-log-images.js' %}"></script>{% endif %}
 {% endblock %}
 
@@ -142,7 +142,7 @@
 
 {% partialdef draft_editor %}
 {% if messages_oob %}{% include "partials/messages.html" %}{% endif %}
-<div id="draft-editor">
+<div id="draft-editor" class="scroll-mt-24">
   {% if can_preview %}
   <div class="grid items-start gap-4 xl:grid-cols-2">
     <section class="min-w-0 space-y-2" aria-labelledby="training-log-editor-heading">
@@ -154,13 +154,17 @@
         {% endif %}
       </div>
       <div class="card border border-base-300 bg-base-100 shadow-sm">
-        <form id="log-generation-form" method="post" enctype="multipart/form-data" class="card-body gap-3" data-log-editor>
+        <form id="log-generation-form" method="post" enctype="multipart/form-data" class="card-body gap-3" data-log-editor{% if body_form.is_bound and not saved %} data-log-dirty{% endif %}>
           {% csrf_token %}
           <input type="hidden" name="editor" value="1">
           <input type="hidden" name="source_digest" value="{{ source_digest }}">
           {{ body_form.revision }}
+          <div class="sticky top-16 z-10 flex flex-wrap items-center gap-2 border-b border-base-300 bg-base-100 py-2">
+            <button id="save-draft" class="btn btn-outline btn-sm" name="action" value="edit" formnovalidate>保存草稿</button>
+            <a class="btn btn-ghost btn-sm" href="#training-log-preview-heading" data-log-preview-link>查看预览</a>
+            <span class="text-sm text-base-content/70" role="status" data-log-save-state>{% if saved or draft.revision and not body_form.is_bound %}草稿已保存{% elif body_form.is_bound %}有未保存的修改{% else %}尚未保存草稿{% endif %}</span>
+          </div>
           {% include "components/form_errors.html" with form=body_form %}
-          <p class="text-sm text-base-content/70">在线 Markdown 编辑器后续提供。</p>
           {% if note_available and not running and job.status != "ready" and job.status != "review" %}
             <button type="button" class="btn btn-outline btn-sm self-start" hx-get="{% querystring note_candidates=1 %}"
                     hx-target="#log-note-candidates" hx-swap="innerHTML" aria-controls="log-note-candidates">从教学笔记生成</button>
@@ -238,15 +242,13 @@
             <label class="label"><input class="checkbox" name="accept_changes" type="checkbox"> 已审阅并确认使用当前草稿</label>
           {% endif %}
           <div class="flex flex-wrap items-center gap-2">
-            <button id="save-draft" class="btn btn-outline" name="action" value="edit" formnovalidate>保存草稿</button>
             <button class="btn btn-primary" name="action" value="submit" formnovalidate>提交日志并归档 PDF</button>
-            {% if saved %}<span class="text-sm text-success" role="status">草稿已保存</span>{% endif %}
           </div>
         </form>
       </div>
     </section>
     <section class="min-w-0 space-y-2 xl:sticky xl:top-20" aria-labelledby="training-log-preview-heading">
-      <h2 id="training-log-preview-heading" class="flex min-h-8 items-center text-lg font-semibold">日志预览</h2>
+      <h2 id="training-log-preview-heading" class="flex min-h-8 scroll-mt-24 items-center text-lg font-semibold" tabindex="-1">日志预览</h2>
       <iframe name="training-log-preview" {% if draft.pk and draft.source and not body_form.is_bound %}src="{% url 'training:log_ai_preview' draft.pk %}?revision={{ draft.revision }}"{% endif %}
               sandbox title="训练日志在线预览" class="h-[48rem] w-full rounded-box border border-base-300 xl:h-[calc(100dvh-9rem)]"></iframe>
     </section>

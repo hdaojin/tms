@@ -13,6 +13,7 @@ from core.templatetags.date_display import keep_date_parts
 
 from .models import TrainingCycle, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingTask
 from .models import TrainingLogTemplate
+from .training_return import with_log_source
 
 
 class TrainingLogTemplateTable(BaseTable):
@@ -107,6 +108,7 @@ class TrainingLogTable(BaseTable):
 
     def __init__(self, *args, **kwargs):
         self.can_bulk_delete = kwargs.pop("can_bulk_delete", False)
+        self.return_query = kwargs.pop("return_query", "")
         super().__init__(*args, **kwargs)
         if not self.can_bulk_delete:
             self.columns.hide("selection")
@@ -130,7 +132,7 @@ class TrainingLogTable(BaseTable):
         label = Path(record.document.name).name if record.document else record.topic or "训练日志"
         link = format_html(
             '<a class="link link-primary break-all" href="{}">{}</a>',
-            reverse("training:log_detail", args=[record.pk]), label,
+            with_log_source(reverse("training:log_detail", args=[record.pk]), "list", self.return_query), label,
         )
         return link if record.document else format_html('{} <span class="text-base-content/60">（未附文件）</span>', link)
 

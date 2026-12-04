@@ -406,6 +406,31 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.assertContains(response, "2026-01-01")
         self.assertFalse(TrainingLogDraft.objects.exists())
 
+    def test_history_upload_keeps_the_day_and_continues_after_completion(self):
+        self.client.force_login(self.student)
+        chooser = f"{reverse('training:log_ai_start')}?history=1"
+        query = f"?cycle={self.cycle_obj.pk}&training_date={self.day}"
+        upload = reverse("training:log_backfill") + query
+        progress = reverse("training:daily_progress") + query + "&log_next=upload"
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 2, tzinfo=utc_timezone.utc)):
+            response = self.client.get(chooser)
+            date_field = BeautifulSoup(response.content, "html.parser").find("input", attrs={"name": "training_date"})
+            self.assertEqual((date_field["value"], date_field["max"]), (str(self.day), str(self.day)))
+            response = self.client.post(chooser, {**self.day_fields, "log_mode": "upload"})
+            self.assertEqual(response.context["completion_url"], progress)
+            self.assertEqual(self.client.get(upload).context["completion_url"], progress)
+
+            version = self.client.get(progress).context["version"]
+            completed = self.client.post(progress, {
+                "version": version,
+                f"task-{self.execution.pk}-items": [item["id"] for item in self.task_obj.subtasks],
+            })
+            self.assertRedirects(completed, upload)
+            form = self.client.get(upload).context["form"]
+            self.assertEqual(form.fixed_day, (self.cycle_obj, self.day))
+            self.assertRedirects(self.client.post(chooser, {**self.day_fields, "log_mode": "upload"}), upload)
+            self.assertFalse(TrainingLogDraft.objects.exists())
+
     def test_role_materials_and_coverage(self):
         draft = self.draft()
         with self.assertRaisesMessage(ValidationError, "请先填写训练完成情况"):

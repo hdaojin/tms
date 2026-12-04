@@ -20,21 +20,27 @@ from .models import TrainingLogPrompt
 
 
 class TrainingDayForm(StyledFormMixin, forms.Form):
-    training_date = forms.DateField(label="训练日期", widget=forms.DateInput(attrs={"type": "date"}))
-    cycle = forms.ModelChoiceField(label="训练周期", queryset=None)
+    training_date = forms.DateField(
+        label="训练日期", widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date", "aria-label": "训练日期"}),
+    )
+    cycle = forms.ModelChoiceField(
+        label="训练周期", queryset=None, empty_label="请选择训练周期",
+        widget=forms.Select(attrs={"aria-label": "训练周期"}),
+    )
 
-    def __init__(self, *args, user, **kwargs):
+    def __init__(self, *args, user, history=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = user
         today = timezone.localdate()
         field = self.fields["training_date"]
-        field.widget.attrs["max"] = today.isoformat()
+        default_day = today - timedelta(days=1) if history else today
+        field.widget.attrs["max"] = default_day.isoformat()
         if not self.is_bound:
-            self.initial["training_date"] = today
+            self.initial["training_date"] = default_day
         try:
-            day = field.to_python(self.data.get(self.add_prefix("training_date"))) or today
+            day = field.to_python(self.data.get(self.add_prefix("training_date"))) or default_day
         except ValidationError:
-            day = today
+            day = default_day
         self.fields["cycle"].queryset = available_cycles(user, today - timedelta(days=1))
         eligible = available_cycles(user, day)
         if not self.is_bound and eligible.count() == 1:

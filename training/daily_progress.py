@@ -1,7 +1,7 @@
 from urllib.parse import urlencode
 
 from django.core.exceptions import PermissionDenied
-from django.db.models import Prefetch
+from django.db.models import Exists, OuterRef, Prefetch
 from django.urls import reverse
 from django.utils import timezone
 
@@ -31,11 +31,14 @@ def available_cycles(user, day):
 
 
 def scheduled_tasks(cycle, day):
+    return _cycle_scheduled_tasks(cycle).filter(schedule_slot__day__date=day)
+
+
+def _cycle_scheduled_tasks(cycle):
     return TrainingTask.objects.filter(
         training_plan__training_cycle=cycle,
         training_plan__published_at__isnull=False,
         schedule_slot__day__schedule_published_at__isnull=False,
-        schedule_slot__day__date=day,
         schedule_slot__is_configured=True,
         status=TrainingTask.Status.PUBLISHED,
     ).exclude(schedule_slot__kind__in=["pending", "rest", "unused"])
@@ -49,18 +52,26 @@ LOG_COMPLETION_REQUIRED = "请先填写训练完成情况，再编写或上传�
 
 
 def log_completion_pending(user, cycle_id, day):
-    from django.db.models import Exists, OuterRef
+    return _pending_log_completions(user, cycle_id).filter(training_task__schedule_slot__day__date=day).exists()
 
-    if not TrainingCycleMember.objects.filter(
+
+def pending_log_completion_days(user, cycle_id, days):
+    return set(_pending_log_completions(user, cycle_id).filter(
+        training_task__schedule_slot__day__date__in=days,
+    ).values_list("training_task__schedule_slot__day__date", flat=True).distinct())
+
+
+def _pending_log_completions(user, cycle_id):
+    competitor = TrainingCycleMember.objects.filter(
         training_cycle_id=cycle_id, user=user, role=TrainingCycleMember.Role.COMPETITOR,
-    ).exists():
-        return False
+    )
     completed = TrainingProgress.objects.filter(
-        execution_id=OuterRef("pk"), training_date=day, author=user, checklist__isnull=False,
+        execution_id=OuterRef("pk"), training_date=OuterRef("training_task__schedule_slot__day__date"),
+        author=user, checklist__isnull=False,
     )
     return active_executions().filter(
-        user=user, training_task__in=scheduled_tasks(cycle_id, day),
-    ).filter(~Exists(completed)).exists()
+        user=user, training_task__in=_cycle_scheduled_tasks(cycle_id),
+    ).filter(Exists(competitor), ~Exists(completed))
 
 
 def visible_all_day_tasks(tasks, task):
@@ -262,6 +273,12 @@ def training_day_url(view, cycle, day):
 def training_upload_url(cycle, day):
     view = "training:log_backfill" if day < timezone.localdate() else "training:log_create"
     return training_day_url(view, cycle, day)
+
+
+def log_completion_url(user, cycle, day, *, resume):
+    if user.has_perms(("training.view_taskexecution", "training.view_trainingprogress")):
+        return f"{training_day_url('training:daily_progress', cycle, day)}&log_next={resume}"
+    return ""
 
 
 def training_day_is_available(member, day, today):

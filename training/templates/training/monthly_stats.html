@@ -6,39 +6,77 @@
         <ul>{% for field in form %}{% for error in field.errors %}<li>{{ field.label }}：{{ error }}</li>{% endfor %}{% endfor %}</ul>
       </div>
     {% elif selected_plan %}
-      <section class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm" aria-labelledby="log-chart-title">
-        <h2 id="log-chart-title" class="text-lg font-semibold">个人日志提交份数</h2>
-        <p class="mt-1 text-sm text-base-content/70">{{ selected_plan.title }} · {{ selected_plan.start_date|date:"Y-m-d"|keep_date_parts }} 至 {{ selected_plan.end_date|date:"Y-m-d"|keep_date_parts }}</p>
+      <section class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm" aria-labelledby="log-summary-title">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 id="log-summary-title" class="text-lg font-semibold">个人日志提交份数</h2>
+            <p class="mt-1 text-sm text-base-content/70">{{ selected_plan.title }} · {{ selected_plan.start_date|date:"Y-m-d"|keep_date_parts }} 至 {{ selected_plan.end_date|date:"Y-m-d"|keep_date_parts }}</p>
+          </div>
+          <a class="btn btn-outline btn-sm" href="#log-days-title">查看每日明细</a>
+        </div>
+        <p class="mt-2 text-sm text-base-content/70">选手和负责教练按身份分别计数。欠交按已确认应交计算。免交、非应交和待核定的日志仍计入实交合计。</p>
+        {% if pending_days %}
+          <div class="alert alert-warning alert-soft mt-3">
+            <span>{{ pending_days|length }} 个训练日的选手名单待核定。</span>
+            {% if roster_url %}<a class="btn btn-sm" href="{{ roster_url }}">补录历史应交名单</a>{% endif %}
+          </div>
+        {% endif %}
         {% if people %}
-          <ul class="mt-4 max-w-3xl space-y-2">
-            {% for person in people %}
-              <li class="grid grid-cols-[minmax(0,1fr)_minmax(2rem,3fr)_auto] items-center gap-3 text-sm">
-                <span class="wrap-anywhere">{{ person.name }}</span>
-                <div class="h-3 overflow-hidden rounded-full bg-base-200" aria-hidden="true">
-                  <svg class="block h-full w-full" viewBox="0 0 100 12" preserveAspectRatio="none">
-                    <rect width="{% widthratio person.count chart_max 100 %}%" height="12" fill="var(--color-primary)"/>
-                  </svg>
-                </div>
-                <span class="text-right tabular-nums">已交 {{ person.count }} 份 / {% if person.expected is None %}应交待核定{% else %}应交 {{ person.expected }} 份{% endif %}</span>
-              </li>
-            {% endfor %}
-          </ul>
+          <div class="mt-3 overflow-x-auto">
+            <table class="table table-sm">
+              <thead><tr><th scope="col">人员</th><th scope="col">已确认应交</th><th scope="col">应交中已交</th><th scope="col">欠交</th><th scope="col">非应交提交</th><th scope="col">实交合计</th><th scope="col">待核定</th></tr></thead>
+              <tbody>
+                {% for person in people %}
+                  <tr>
+                    <th scope="row" class="whitespace-nowrap">{{ person.name }}</th>
+                    <td>{{ person.expected }}</td>
+                    <td>{{ person.required_submitted }}</td>
+                    <td>
+                      {% if person.missing %}
+                        <details>
+                          <summary class="cursor-pointer whitespace-nowrap">{{ person.missing }} 份</summary>
+                          <ul class="mt-1 space-y-1">
+                            {% for day in person.missing_dates %}
+                              <li><a class="link" href="#log-day-{{ day|date:'Y-m-d' }}">{{ day|date:"Y-m-d"|keep_date_parts }}</a></li>
+                            {% endfor %}
+                          </ul>
+                        </details>
+                      {% else %}0{% endif %}
+                    </td>
+                    <td>{{ person.extra_submitted }}</td>
+                    <td>{{ person.count }}</td>
+                    <td>
+                      {% if person.pending_dates %}
+                        <details>
+                          <summary class="cursor-pointer whitespace-nowrap">{{ person.pending_dates|length }} 日</summary>
+                          <ul class="mt-1 space-y-1">
+                            {% for day in person.pending_dates %}<li>{{ day|date:"Y-m-d"|keep_date_parts }}</li>{% endfor %}
+                          </ul>
+                        </details>
+                      {% else %}—{% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
         {% else %}
-          <p class="mt-4 text-sm text-base-content/70">当前筛选范围内没有可统计的人员。</p>
+          <p class="mt-4 text-sm text-base-content/70">{% if only_missing %}当前范围没有已确认的欠交。{% else %}当前筛选范围内没有可统计的人员。{% endif %}</p>
         {% endif %}
       </section>
       <section class="mt-4 rounded-box border border-base-300 bg-base-100 p-4 shadow-sm" aria-labelledby="log-days-title">
-        <h2 id="log-days-title" class="text-lg font-semibold">每日提交情况</h2>
-        <p class="mt-1 text-sm text-base-content/70">仅统计有训练排班且已到达的日期。免交从应交份数中扣除，实际提交仍计入已交份数。</p>
+        <h2 id="log-days-title" class="scroll-mt-24 text-lg font-semibold">{% if only_missing %}每日欠交{% else %}每日提交情况{% endif %}</h2>
         <div class="mt-3 overflow-x-auto">
           <table class="table table-sm">
-            <thead><tr><th scope="col">训练日期</th><th scope="col">已提交选手</th><th scope="col">已提交教练</th><th scope="col">未提交选手</th><th scope="col">未提交教练</th><th scope="col">免交选手</th><th scope="col">免交教练</th></tr></thead>
+            <thead><tr><th scope="col">训练日期</th>{% if not only_missing %}<th scope="col">已提交选手</th><th scope="col">已提交教练</th>{% endif %}<th scope="col">未提交选手</th><th scope="col">未提交教练</th>{% if not only_missing %}<th scope="col">免交选手</th><th scope="col">免交教练</th>{% endif %}</tr></thead>
             <tbody>
               {% for row in rows %}
-                <tr>
+                <tr id="log-day-{{ row.date|date:'Y-m-d' }}" class="scroll-mt-24">
                   <th scope="row" class="whitespace-nowrap font-normal">{{ row.date|date:"Y-m-d"|keep_date_parts }}</th>
-                  <td>{% include "training/partials/log_statistics_submitted.html" with submitted=row.submitted_competitors %}</td>
-                  <td>{% include "training/partials/log_statistics_submitted.html" with submitted=row.submitted_coaches %}</td>
+                  {% if not only_missing %}
+                    <td>{% include "training/partials/log_statistics_submitted.html" with submitted=row.submitted_competitors %}</td>
+                    <td>{% include "training/partials/log_statistics_submitted.html" with submitted=row.submitted_coaches %}</td>
+                  {% endif %}
                   <td>
                     {% if row.roster_complete or row.unsubmitted_competitors %}
                       {% with names=row.unsubmitted_competitors own_index=row.own_missing_competitor %}{% partial unsubmitted_names %}{% endwith %}
@@ -46,24 +84,29 @@
                     {% if not row.roster_complete %}<div>{% if row.unsubmitted_competitors %}其余{% endif %}名单不完整，无法核定</div>{% endif %}
                   </td>
                   <td>{% with names=row.unsubmitted_coaches own_index=row.own_missing_coach %}{% partial unsubmitted_names %}{% endwith %}</td>
-                  <td>{{ row.exempt_competitors|join:"、"|default:"无" }}</td>
-                  <td>{{ row.exempt_coaches|join:"、"|default:"无" }}</td>
+                  {% if not only_missing %}
+                    <td>{{ row.exempt_competitors|join:"、"|default:"无" }}</td>
+                    <td>{{ row.exempt_coaches|join:"、"|default:"无" }}</td>
+                  {% endif %}
                 </tr>
               {% empty %}
-                <tr><td colspan="7">当前筛选范围内没有可统计的训练日期。</td></tr>
+                <tr><td colspan="{% if only_missing %}3{% else %}7{% endif %}">{% if only_missing %}没有已确认欠交的日期。{% else %}当前筛选范围内没有可统计的训练日期。{% endif %}</td></tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
       </section>
     {% else %}
-      <p class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
-        {% if has_plans %}当前没有进行中的可统计计划，请选择一份已完成的训练计划。{% else %}暂无可统计的训练计划。{% endif %}
-      </p>
+      <div class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
+        {% if recent_plan_url %}
+          <p>当前没有进行中的可统计计划。</p>
+          <a class="btn btn-outline btn-sm mt-3" href="{{ recent_plan_url }}">查看最近已完成计划</a>
+        {% else %}<p>暂无可统计的训练计划。</p>{% endif %}
+      </div>
     {% endif %}
   {% endpartialdef %}
 {% endblock %}
 
 {% partialdef unsubmitted_names %}
-  {% for name in names %}{% if row.write_url and forloop.counter0 == own_index %}<a class="link" href="{{ row.write_url }}">{{ name }}</a>{% else %}{{ name }}{% endif %}{% if not forloop.last %}、{% endif %}{% empty %}无{% endfor %}
+  {% for name in names %}{% if row.write_url and forloop.counter0 == own_index %}{{ name }} <a class="link whitespace-nowrap" href="{{ row.write_url }}">{{ row.write_label }}</a>{% else %}{{ name }}{% endif %}{% if not forloop.last %}、{% endif %}{% empty %}无{% endfor %}
 {% endpartialdef %}

@@ -1,0 +1,6 @@
+{% if completion_required %}
+  <div class="alert alert-warning" role="alert">
+    <span>{{ completion_required }}</span>
+    {% if completion_url %}<a class="btn btn-sm" href="{{ completion_url }}">填写训练完成情况</a>{% endif %}
+  </div>
+{% endif %}

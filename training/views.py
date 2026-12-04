@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
-from django.db.models import BooleanField, Count, Exists, F, OuterRef, Q, Value
+from django.db.models import BooleanField, Exists, F, OuterRef, Q, Value
 from pathlib import Path
 
 from django.http import Http404, HttpResponse
@@ -63,6 +63,7 @@ from .services import (
     build_training_log_archive, save_cycle_member, remove_cycle_member,
 )
 from .tables import TrainingCycleTable, TrainingLogTable, TrainingPlanTable, TrainingTaskTable
+from .training_return import log_return, with_log_return, with_log_source
 
 
 class ListPageMixin:
@@ -725,6 +726,7 @@ class TrainingLogMonthlyStatView(FilterableListMixin, TitleMixin, PermissionRequ
     title_icon = "icon-[tabler--chart-bar]"
     permission_required = "training.view_traininglog_statistics"
     list_filter_compact = True
+    list_filter_status_param = "status"
 
     @cached_property
     def plans(self):
@@ -733,6 +735,7 @@ class TrainingLogMonthlyStatView(FilterableListMixin, TitleMixin, PermissionRequ
     def get_list_filter_specs(self):
         today = timezone.localdate()
         return (
+            ListFilterSpec("status", "提交状态", "select", choices=TrainingLogStatisticsForm.STATUSES, empty_label="全部提交情况"),
             ListFilterSpec("q", "搜索人员", "search", placeholder="姓名、全拼或首字母"),
             ListFilterSpec(
                 "plan", "训练计划", "select", empty_label="自动选择进行中的计划",
@@ -746,27 +749,72 @@ class TrainingLogMonthlyStatView(FilterableListMixin, TitleMixin, PermissionRequ
         context = super().get_context_data(**kwargs)
         user = self.request.user
         form = TrainingLogStatisticsForm(self.request.GET, plans=self.plans)
-        context.update(form=form, has_plans=bool(self.plans), can_view_log=user.has_perm("training.view_traininglog"))
-        if form.is_valid():
-            filters = form.cleaned_data
-            selected = filters["plan"] or next(
-                (plan for plan in self.plans if log_plan_is_ongoing(plan, timezone.localdate())), None,
-            )
-            if selected:
-                from .daily_progress import training_day_is_available, training_day_url
+        context.update(form=form, can_view_log=user.has_perm("training.view_traininglog"))
+        if not form.is_valid():
+            return context
+        today = timezone.localdate()
+        filters = form.cleaned_data
+        selected = filters["plan"] or next((plan for plan in self.plans if log_plan_is_ongoing(plan, today)), None)
+        if not selected:
+            if self.plans:
+                context["recent_plan_url"] = self.get_list_filter_url(plan=str(self.plans[0].pk))
+            return context
 
-                context.update(
-                    training_log_submission_statistics(user, **{**filters, "plan": selected}),
-                    selected_plan=selected,
-                )
-                if user.has_perms(("training.add_traininglog", "training.view_taskexecution", "training.view_trainingprogress")):
-                    member = selected.training_cycle.members.filter(user=user).select_related("training_cycle").first()
-                    today = timezone.localdate()
-                    for row in context.get("rows", []):
-                        if (row["own_missing_competitor"] is not None or row["own_missing_coach"] is not None
-                                ) and training_day_is_available(member, row["date"], today):
-                            row["write_url"] = training_day_url("training:log_ai_start", selected.training_cycle_id, row["date"])
+        from .plan_members import can_manage_members
+
+        statistics = training_log_submission_statistics(
+            user, plan=selected, q=filters["q"], date_from=filters["date_from"], date_to=filters["date_to"],
+        )
+        params = self.request.GET.copy()
+        params["plan"] = str(selected.pk)
+        query = params.urlencode()
+        rows = statistics.get("rows", [])
+        pending_days = [row["date"] for row in rows if not row["roster_complete"]]
+        if any(day < today for day in pending_days) and can_manage_members(user, selected):
+            context["roster_url"] = reverse("training:historical_rosters", args=[selected.pk])
+        only_missing = filters["status"] == "missing"
+        context.update(statistics, selected_plan=selected, pending_days=pending_days, only_missing=only_missing)
+        if only_missing:
+            context["people"] = [person for person in statistics.get("people", []) if person["missing"]]
+            rows = context["rows"] = [row for row in rows if row["has_missing"]]
+        if context["can_view_log"]:
+            for row in rows:
+                for person in row["submitted_competitors"] + row["submitted_coaches"]:
+                    person["detail_url"] = with_log_source(
+                        reverse("training:log_detail", args=[person["log_id"]]), "stats", query,
+                    )
+        self.set_own_log_actions(rows, selected, today, query)
         return context
+
+    def set_own_log_actions(self, rows, plan, today, query):
+        from .daily_progress import (
+            log_completion_url, pending_log_completion_days, training_day_is_available, training_day_url, training_upload_url,
+        )
+
+        user = self.request.user
+        if not user.has_perm("training.add_traininglog"):
+            return
+        missing = [row for row in rows if row["own_missing_competitor"] is not None or row["own_missing_coach"] is not None]
+        if not missing:
+            return
+        member = plan.training_cycle.members.filter(user=user).select_related("training_cycle").first()
+        available = [row for row in missing if training_day_is_available(member, row["date"], today)]
+        cycle_id = plan.training_cycle_id
+        pending = pending_log_completion_days(user, cycle_id, [row["date"] for row in available])
+        can_write = user.has_perms(("training.view_taskexecution", "training.view_trainingprogress"))
+        for row in available:
+            day = row["date"]
+            if day in pending:
+                url = log_completion_url(user, cycle_id, day, resume="write")
+                row["write_label"] = "填写训练完成情况"
+            elif can_write:
+                url = training_day_url("training:log_ai_start", cycle_id, day)
+                row["write_label"] = "补交训练日志" if day < today else "编写训练日志"
+            else:
+                url = training_upload_url(cycle_id, day)
+                row["write_label"] = "上传训练日志"
+            if url:
+                row["write_url"] = with_log_source(url, "stats", query)
 
 
 class TrainingLogListView(FilterableListMixin, ListPageMixin, TitleMixin, PermissionRequiredMixin, SingleTableView):
@@ -804,7 +852,6 @@ class TrainingLogListView(FilterableListMixin, ListPageMixin, TitleMixin, Permis
             queryset
             .select_related("training_cycle", "author__profile")
             .annotate(
-                execution_count=Count("executions"),
                 can_edit=Exists(training_logs_changeable_by(user).filter(pk=OuterRef("pk"))),
                 can_delete=Exists(training_logs_deletable_by(user).filter(pk=OuterRef("pk"))),
             )
@@ -815,14 +862,17 @@ class TrainingLogListView(FilterableListMixin, ListPageMixin, TitleMixin, Permis
         return can_manage_log_deletions(self.request.user) and self.object_list.filter(can_delete=True).exists()
 
     def get_table_kwargs(self):
-        return {"can_bulk_delete": self.can_bulk_delete}
+        return {"can_bulk_delete": self.can_bulk_delete, "return_query": self.request.GET.urlencode()}
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        no_current_plan = self.filter_form.is_valid() and not self.filter_form.cleaned_data["plan"] and self.filter_form.default_plan is None
+        recent_plan = next(iter(self.filter_form.plans.values()), None) if no_current_plan else None
         context.update(
             filter_form=self.filter_form, bulk_form=LogDeleteActionForm(), can_bulk_delete=self.can_bulk_delete,
-            no_current_plan=self.filter_form.is_valid() and not self.filter_form.cleaned_data["plan"]
-            and self.filter_form.default_plan is None,
+            no_current_plan=no_current_plan,
+            recent_plan_url=self.get_list_filter_url(plan=str(recent_plan.pk)) if recent_plan else "",
+            all_logs_url=self.get_list_filter_url(plan="all") if no_current_plan else "",
         )
         return context
 
@@ -871,7 +921,7 @@ class TrainingLogDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
     def get_breadcrumb_parents(self):
         from .training_return import training_return
 
-        if origin := training_return(self.request):
+        if origin := log_return(self.request) or training_return(self.request):
             return [origin]
         if not self.request.user.has_perm("training.view_traininglog"):
             return []
@@ -888,6 +938,12 @@ class TrainingLogDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
             training_logs_changeable_by(user).filter(pk=log.pk).exists()
         )
         context["can_delete"] = training_logs_deletable_by(user).filter(pk=log.pk).exists()
+        from .training_return import training_return
+
+        if origin := log_return(self.request) or training_return(self.request):
+            context.update(file_back_label=origin.label, file_back_url=origin.url)
+        if context["can_edit"]:
+            context["edit_url"] = with_log_return(reverse("training:log_edit", args=[log.pk]), self.request)
         context["file_preview"] = build_file_preview_descriptor(
             file=log.document,
             filename=Path(log.document.name).name if log.document else "尚未上传日志文件",
@@ -910,20 +966,6 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
     permission_required = "training.add_traininglog"
     backfill = False
 
-    def get(self, request, *args, **kwargs):
-        from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending
-
-        response = super().get(request, *args, **kwargs)
-        form = response.context_data["form"]
-        selected = form.fixed_day
-        if not selected and not self.backfill and getattr(form, "current_cycle", None):
-            selected = form.current_cycle, timezone.localdate()
-        if selected:
-            cycle, day = selected
-            if log_completion_pending(request.user, cycle.pk, day):
-                response.context_data["completion_required"] = LOG_COMPLETION_REQUIRED
-        return response
-
     def get_form(self, form_class=None):
         from .log_template_views import configure_log_template_form
 
@@ -933,12 +975,26 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
         return form
 
     def get_context_data(self, **kwargs):
+        from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending, log_completion_url
         from .log_template_views import log_template_context
         from .training_return import training_return
 
         context = super().get_context_data(**kwargs)
         if not self.object:
             form = context["form"]
+            today = timezone.localdate()
+            if form.is_bound:
+                cycle = form.cleaned_data.get("training_cycle")
+                day = form.cleaned_data.get("training_date")
+            else:
+                cycle, day = form.fixed_day or (getattr(form, "current_cycle", None), today)
+            if (cycle and day and cycle.start_date <= day <= min(today, cycle.end_date or today)
+                    and log_completion_pending(self.request.user, cycle.pk, day)):
+                url = log_completion_url(self.request.user, cycle.pk, day, resume="upload")
+                context.update(
+                    completion_required=LOG_COMPLETION_REQUIRED, hide_upload_form=not form.is_bound,
+                    completion_url=with_log_return(url, self.request) if url else "",
+                )
             context.update(log_template_context(self.request.user, form["training_cycle"].value(),
                                                 backfill=self.backfill))
             context["show_log_templates"] = True
@@ -946,14 +1002,15 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
                 context["training_return_url"] = (
                     f"{reverse('training:my_training')}?date={form.fixed_day[1].isoformat()}"
                 )
-            if origin := training_return(self.request):
+            if origin := log_return(self.request) or training_return(self.request):
                 context["training_return_url"] = origin.url
+                context["training_return_label"] = origin.label
         return context
 
     def get_breadcrumb_parents(self):
         from .training_return import training_return
 
-        if origin := training_return(self.request):
+        if origin := log_return(self.request) or training_return(self.request):
             return [origin]
         if not self.request.user.has_perm("training.view_traininglog"):
             return []
@@ -977,9 +1034,7 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
         return kwargs
 
     def get_success_url(self):
-        from .training_return import return_params, with_training_return
-
-        return with_training_return(reverse("training:log_detail", args=[self.object.pk]), return_params(self.request.GET))
+        return with_log_return(reverse("training:log_detail", args=[self.object.pk]), self.request)
 
     def form_valid(self, form):
         try:

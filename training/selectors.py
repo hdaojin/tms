@@ -197,7 +197,10 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
     if q:
         users = users.filter(pk__in=user_name_search_ids(users, q))
     people = {
-        person.pk: {"name": get_user_display_name(person), "count": 0, "expected": 0, "user_id": person.pk}
+        person.pk: {
+            "name": get_user_display_name(person), "user_id": person.pk, "count": 0, "expected": 0,
+            "required_submitted": 0, "extra_submitted": 0, "missing": 0, "missing_dates": [], "pending_dates": [],
+        }
         for person in annotate_identity_labels(users)
     }
     logs = {
@@ -217,7 +220,6 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
         day: (adjusted_roster(possible_competitors, decisions.get(day, {})), False)
         for day, (_, complete) in competitors.items() if not complete
     })
-    uncertain = set()
     rows = []
     for day in dates:
         roster, complete = competitors[day]
@@ -232,20 +234,32 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
             for pk in daily_planned_competitors | daily_coaches
             if (day, pk) in logs
         }
-        for eligible, required in ((daily_planned_competitors, daily_competitors), (daily_coaches, daily_named_coaches)):
-            for pk in required - exempt:
-                people[pk]["expected"] += 1
-            for pk in eligible & submitted.keys():
-                people[pk]["count"] += 1
-        if not complete:
-            uncertain.update(known_possible[day][0] - daily_competitors - exemptions[day])
-        known_required = daily_competitors if complete else {
+        known_competitors = daily_competitors if complete else {
             pk for pk in daily_competitors if decisions.get(day, {}).get(pk) is True
         }
-        missing_competitors = sorted(
-            (people[pk]["name"], pk) for pk in known_required - submitted.keys() - exempt
-        )
-        missing_coaches = sorted((people[pk]["name"], pk) for pk in daily_named_coaches - submitted.keys() - exempt)
+        pending = set() if complete else known_possible[day][0] - known_competitors - exempt
+        for pk in pending:
+            people[pk]["pending_dates"].append(day)
+        required_competitors = known_competitors - exempt
+        required_coaches = daily_named_coaches - exempt
+        missing_competitor_ids = required_competitors - submitted.keys()
+        missing_coach_ids = required_coaches - submitted.keys()
+        for eligible, required, unresolved in (
+            (daily_planned_competitors, required_competitors, pending),
+            (daily_coaches, required_coaches, set()),
+        ):
+            for pk in required:
+                people[pk]["expected"] += 1
+                people[pk]["required_submitted"] += int(pk in submitted)
+            for pk in eligible & submitted.keys():
+                people[pk]["count"] += 1
+                if pk not in required and pk not in unresolved:
+                    people[pk]["extra_submitted"] += 1
+        for pk in missing_competitor_ids | missing_coach_ids:
+            people[pk]["missing"] += int(pk in missing_competitor_ids) + int(pk in missing_coach_ids)
+            people[pk]["missing_dates"].append(day)
+        missing_competitors = sorted((people[pk]["name"], pk) for pk in missing_competitor_ids)
+        missing_coaches = sorted((people[pk]["name"], pk) for pk in missing_coach_ids)
         rows.append({
             "date": day,
             "submitted_competitors": sorted((submitted[pk] for pk in planned_roster & submitted.keys()), key=lambda p: p["name"]),
@@ -257,14 +271,13 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
             "exempt_competitors": sorted(people[pk]["name"] for pk in daily_competitors & exempt),
             "exempt_coaches": sorted(people[pk]["name"] for pk in daily_named_coaches & exempt),
             "roster_complete": complete,
+            "has_missing": bool(missing_competitors or missing_coaches),
         })
-    for pk in uncertain:
-        people[pk]["expected"] = None
     ranked = sorted(
-        (person for pk, person in people.items() if pk in expected_users or person["count"]),
-        key=lambda p: (-p["count"], p["name"], p["user_id"]),
+        (person for pk, person in people.items() if pk in expected_users or person["count"] or person["pending_dates"]),
+        key=lambda p: (-p["missing"], -p["required_submitted"], p["name"], p["user_id"]),
     )
-    return {"rows": rows, "people": ranked, "chart_max": max(1, ranked[0]["count"]) if ranked else 1}
+    return {"rows": rows, "people": ranked}
 
 
 def visible_training_tasks_for(user, queryset=None):

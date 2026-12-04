@@ -148,9 +148,13 @@ def change_duty(*, actor, plan, operation, orders):
         audit(plan, actor, "调整值班顺序", before={"值班顺序": before}, after={"值班顺序": after})
 
 
+def can_manage_members(actor, plan):
+    return actor.is_active and plan_manager(actor, plan) and visible_plans(actor).filter(pk=plan.pk).exists()
+
+
 def require_manager(actor, plan):
     actor = User.objects.get(pk=actor.pk)
-    if not actor.is_active or not visible_plans(actor).filter(pk=plan.pk).exists() or not plan_manager(actor, plan):
+    if not can_manage_members(actor, plan):
         raise PermissionDenied
     return actor
 

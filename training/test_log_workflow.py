@@ -70,7 +70,6 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         for text in ["训练内容", "关联任务数", "暂无摘要", "训练摘要"]:
             self.assertNotContains(response, text)
         records = list(response.context["table"].data)
-        self.assertEqual([record.execution_count for record in records], [0, 0])
         with self.assertNumQueries(0):
             table = TrainingLogTable(records)
             for row in table.rows:

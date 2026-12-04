@@ -131,7 +131,7 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         self.create_plan(self.other_period, date(2026, 1, 1), date(2026, 1, 31))
         older = self.create_plan(self.period, date(2026, 1, 1), date(2026, 2, 28), title="较早开始")
         self.create_plan(self.period, date(2026, 2, 28), date(2026, 2, 28), status=TrainingPlan.Status.ARCHIVED)
-        self.create_plan(self.period, date(2026, 2, 28), date(2026, 2, 28), status=TrainingPlan.Status.COMPLETED)
+        recent_history = self.create_plan(self.period, date(2026, 2, 28), date(2026, 2, 28), status=TrainingPlan.Status.COMPLETED)
         self.log.save()
         response = self.client.get(self.url)
         self.assertEqual(response.context["filter_form"].default_plan, self.plan)
@@ -142,6 +142,8 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
             response = self.client.get(self.url)
             self.assertEqual(self.ids(response), set())
             self.assertContains(response, "暂无进行中的训练计划")
+            self.assertEqual(response.context["recent_plan_url"], f"{self.url}?plan={recent_history.pk}")
+            self.assertEqual(response.context["all_logs_url"], f"{self.url}?plan=all")
             self.assertEqual(self.ids(self.client.get(self.url, {"plan": "all"})), {self.log.pk, self.coach_log.pk, self.other_log.pk})
 
     def test_search_respects_visibility_and_htmx_partial(self):
@@ -175,8 +177,11 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         self.assertIsNotNone(delete)
         for css in ("btn", "btn-soft", "btn-error", "btn-xs"):
             self.assertIn(css, delete["class"])
-        for label in ("查看", "编辑"):
-            self.assertIn("btn-xs", soup.find("a", string=label)["class"])
+        self.assertIn("btn-xs", soup.find("a", string="编辑")["class"])
+        detail = soup.find("a", string=self.log.topic)
+        self.assertIsNotNone(detail)
+        self.assertTrue(detail["href"].startswith(reverse("training:log_detail", args=[self.log.pk])))
+        self.assertEqual(self.client.get(detail["href"]).context["file_back_url"], self.url + "?" + query)
         self.assertFalse(any(form.find("form") for form in soup.find_all("form")))
         dialog = soup.select_one(f"dialog#delete-log-{self.log.pk}")
         self.assertIsNone(dialog.find_parent("form"))

@@ -59,11 +59,36 @@ if (editor) {
   }
 
   let refreshTimer;
+  const saveState = editor.querySelector("[data-log-save-state]");
+  const initialStatus = saveState.textContent;
+  const initiallyDirty = editor.hasAttribute("data-log-dirty");
+  const sections = Array.from(editor.querySelectorAll("[data-log-section]"));
+
+  function warnBeforeLeaving(event) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+
+  function updateSaveState() {
+    const dirty = initiallyDirty || sections.some((field) => field.value !== field.defaultValue);
+    saveState.textContent = dirty ? "有未保存的修改" : initialStatus;
+    if (dirty) window.addEventListener("beforeunload", warnBeforeLeaving);
+    else window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }
+
   editor.addEventListener("input", (event) => {
     if (!event.target.matches("[data-log-section]")) return;
+    updateSaveState();
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refreshPreview, 450);
   });
+  editor.addEventListener("submit", () => window.removeEventListener("beforeunload", warnBeforeLeaving));
+  editor.querySelector("[data-log-preview-link]").addEventListener("click", () => {
+    clearTimeout(refreshTimer);
+    refreshPreview();
+  });
+  window.addEventListener("pageshow", updateSaveState);
+  updateSaveState();
   editor.querySelector("[data-log-section][aria-invalid=true]")?.focus();
   if (!document.querySelector('iframe[name="training-log-preview"]').hasAttribute("src")) refreshPreview();
 }

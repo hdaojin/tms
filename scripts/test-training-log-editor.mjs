@@ -12,19 +12,28 @@ test("实时预览向当前草稿地址发送未保存的正文", () => {
   const draftUrl = "https://tms.example/training/logs/ai/7/?return_plan=3";
   const field = {
     name: "notes",
-    value: "**未保存的正文**",
+    value: "已保存的正文",
+    defaultValue: "已保存的正文",
     matches: () => true,
   };
+  const saveState = { textContent: "草稿已保存" };
+  const previewLink = new EventTarget();
+  const editorListeners = {};
   const editor = {
     action: { toString: () => "[object RadioNodeList]" },
     getAttribute: () => null,
+    hasAttribute: () => false,
     elements: {
       csrfmiddlewaretoken: { value: "token" },
       revision: { value: "3" },
     },
-    querySelector: () => null,
+    querySelector: (selector) =>
+      ({
+        "[data-log-save-state]": saveState,
+        "[data-log-preview-link]": previewLink,
+      })[selector],
     querySelectorAll: () => [field],
-    addEventListener: (_type, listener) => (editor.onInput = listener),
+    addEventListener: (type, listener) => (editorListeners[type] = listener),
   };
   const requests = [];
   const preview = {
@@ -36,6 +45,7 @@ test("实时预览向当前草稿地址发送未保存的正文", () => {
         Object.fromEntries(preview.fields),
       ]),
   };
+  const window = Object.assign(new EventTarget(), { location: { href: draftUrl } });
   vm.runInNewContext(source, {
     document: {
       querySelector: (selector) =>
@@ -45,13 +55,15 @@ test("实时预览向当前草稿地址发送未保存的正文", () => {
       createElement: (tag) => (tag === "form" ? preview : {}),
       body: { append() {} },
     },
-    window: { location: { href: draftUrl } },
+    window,
     setTimeout: (callback) => callback(),
     clearTimeout() {},
   });
 
   assert.deepEqual(requests, []);
-  editor.onInput({ target: field });
+  field.value = "**未保存的正文**";
+  editorListeners.input({ target: field });
+  assert.equal(saveState.textContent, "有未保存的修改");
   assert.deepEqual(requests, [
     [
       draftUrl,
@@ -63,6 +75,12 @@ test("实时预览向当前草稿地址发送未保存的正文", () => {
       },
     ],
   ]);
+  assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), false);
+  previewLink.dispatchEvent(new Event("click"));
+  assert.deepEqual(requests[1], requests[0]);
+  assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), false);
+  editorListeners.submit();
+  assert.equal(window.dispatchEvent(new Event("beforeunload", { cancelable: true })), true);
 });
 
 test("训练日志按模型和实际思考模式启用参数并清除旧值", () => {
