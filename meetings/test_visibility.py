@@ -150,6 +150,40 @@ class MeetingVisibilityTests(TestCase):
         self.login(self.other)
         self.assertEqual(self.client.get(url, {"q": self.secret.title}).context["table"].paginator.count, 0)
 
+    def test_date_shortcuts_use_calendar_ranges_and_keep_other_filters(self):
+        self.login(self.viewer)
+        url = reverse("meetings:meeting_list")
+        with patch("meetings.views.timezone.localdate", return_value=date(2026, 1, 15)):
+            response = self.client.get(url, {"q": "secret.pdf", "sort": "date", "date_from": "2026-01-04"})
+        date_range = response.context["list_filter_date_range"]
+        previous_month = date_range["presets"][1]
+        self.assertEqual((previous_month["start"], previous_month["end"]), ("2025-12-01", "2025-12-31"))
+        chip = BeautifulSoup(response.content, "html.parser").select_one('#list-results-active-filters li a')
+        self.assertEqual(chip["href"], f"{url}?q=secret.pdf&sort=date")
+        self.assertIn("会议日期：2026-01-04 起", chip.get_text())
+        self.assertContains(response, "共 1 条会议记录")
+
+    def test_filter_summary_is_replaced_with_htmx_results(self):
+        self.login(self.viewer)
+        url = reverse("meetings:meeting_list")
+        for params, chip_count, has_reset in (
+            ({}, 0, False),
+            ({"q": "周例会"}, 0, True),
+            ({"q": "周例会", "date_from": "2026-01-03", "date_to": "2026-01-04", "sort": "date"}, 1, True),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get(url, params, HTTP_HX_REQUEST="true")
+                soup = BeautifulSoup(response.content, "html.parser")
+                summary = soup.select_one('#list-results-active-filters[hx-swap-oob="true"]')
+                self.assertIsNotNone(summary)
+                chips = summary.select("li a")
+                self.assertEqual(len(chips), chip_count)
+                self.assertEqual(summary.select_one("[data-list-filter-reset]") is not None, has_reset)
+                if chips:
+                    self.assertEqual(chips[0]["aria-label"], "移除会议日期：2026-01-03 至 2026-01-04")
+                    self.assertNotIn("date_", chips[0]["href"])
+                    self.assertIn("sort=date", chips[0]["href"])
+
     def test_search_candidates_permissions_pagination_and_minimal_data(self):
         url = reverse("meetings:recipient_search")
         self.login(self.other)

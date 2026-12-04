@@ -179,7 +179,7 @@ def plan_context(view, context):
         personal_tasks=personal_tasks_for(user).filter(training_plan=plan),
     )
     from django.urls import reverse
-    from core.utils.listing import FilterableListMixin
+    from core.utils.listing import list_filter_active_items
 
     filter_url = reverse("training:plan_detail", args=[plan.pk])
     domains = [(link.technical_domain_id, link.technical_domain) for link in context["filter_domains"]] + scheduling.SPECIAL_DOMAIN_CHOICES
@@ -194,12 +194,11 @@ def plan_context(view, context):
         ("state", "排班状态", "select", [("pending", "待排班"), ("scheduled", "已排班")], ""),
         ("mine", "负责范围", "select", [("1", "我负责的时段")], ""),
     ]
+    tab = "details" if is_tasks else "schedule"
     context.update(
         list_filter_url=filter_url,
-        list_filter_reset_url=f"{filter_url}?tab={'details' if is_tasks else 'schedule'}",
         list_filter_target_id="list-results",
-        list_filter_trigger=FilterableListMixin.list_filter_trigger,
-        list_filter_hidden_fields=[{"name": "tab", "value": "details" if is_tasks else "schedule"}, {"name": "fragment", "value": "results"}],
+        list_filter_hidden_fields=[{"name": "tab", "value": tab}, {"name": "fragment", "value": "results"}],
         list_filter_controls=[
             {"name": name, "label": label, "type": kind, "value": filters.get(name, ""),
              "placeholder": placeholder, "empty_label": f"全部{label}",
@@ -208,6 +207,21 @@ def plan_context(view, context):
         ],
     )
     context["list_filter_controls"].append({"name": "weekday", "label": "星期", "type": "checkboxes", "values": filters.getlist("weekday"), "choices": [{"value": str(index), "label": "星期" + label} for index, label in enumerate("一二三四五六日")]})
+    filter_names = {control["name"] for control in context["list_filter_controls"]}
+
+    def filter_link(**updates):
+        query = filters.copy()
+        for name in tuple(query):
+            if name not in (filter_names | {"sort"}) or name in updates:
+                query.pop(name)
+        query["tab"] = tab
+        return f"{filter_url}?{query.urlencode()}"
+
+    context.update(
+        list_filter_active_items=list_filter_active_items(context["list_filter_controls"], filter_link, date_range_label="训练日期"),
+        list_filter_has_search=bool(filters.get("q", "").strip()),
+        list_filter_reset_url=filter_link(**dict.fromkeys(filter_names, "")),
+    )
     from django import forms
 
     options = [("", "请选择操作")]

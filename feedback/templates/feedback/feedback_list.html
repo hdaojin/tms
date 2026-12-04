@@ -3,6 +3,7 @@
 
 {% partialdef results %}
   {% if request.htmx and not request.htmx.history_restore_request %}{% include "components/list_filter_tabs.html" with filter_tabs_oob=True %}{% endif %}
+  {% include "components/list_filter_count.html" with count=page_obj.paginator.count unit=" 条反馈" %}
   <div class="space-y-4">
     {% for feedback in page_obj %}
       <article class="card border border-base-300 bg-base-100 shadow-sm">

@@ -662,8 +662,9 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             set(self.plan.schedule_days.values_list("date", flat=True)),
         )
         self.assertContains(page, 'tab tab-active')
-        self.assertContains(page, f'{url}?tab=details')
+        self.assertNotContains(page, "data-list-filter-reset")
         response = self.client.get(url, {"tab": "tasks", "fragment": "results", "q": "LDAP"}, HTTP_HX_REQUEST="true")
+        self.assertContains(response, f'data-list-filter-reset href="{url}?tab=details"')
         self.assertContains(response, "LDAP训练")
         self.assertNotContains(response, "<html")
         self.assertEqual(len(response.context["table"].data), 1)

@@ -1,11 +1,44 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal
 
 from django.db.models import Q, QuerySet
+from django.utils.dateparse import parse_date
+
+
+def list_filter_active_items(controls, filter_url: Callable[..., str], *, date_range_label="日期范围", status_param=None):
+    """把已提交且可识别的选项转成可移除的摘要。"""
+    items = []
+    dates = {}
+    for control in controls:
+        name, kind, label = control["name"], control["type"], control["label"]
+        value = control.get("value", "")
+        if kind == "search":
+            continue
+        if kind == "date":
+            try:
+                value = parse_date(value) if value else None
+            except ValueError:
+                value = None
+            if not value:
+                continue
+            if name in {"date_from", "date_to"}:
+                dates[name] = value
+                continue
+        if kind in {"select", "checkboxes"}:
+            selected = control.get("values", ()) if kind == "checkboxes" else (value,)
+            value = "、".join(option["label"] for option in control["choices"] if option["value"] in selected)
+        if value:
+            items.append({"label": value if name == status_param else f"{label}：{value}",
+                          "href": filter_url(**{name: ""})})
+    start, end = dates.get("date_from"), dates.get("date_to")
+    if (start or end) and not (start and end and start > end):
+        period = f"{start} 至 {end}" if start and end else f"{start} 起" if start else f"截至 {end}"
+        items.append({"label": f"{date_range_label}：{period}", "href": filter_url(date_from="", date_to="")})
+    return items
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +75,8 @@ class FilterableListMixin:
     list_filter_submit = False
     list_filter_htmx = True
     list_filter_status_param: str | None = None
+    list_filter_context_params: tuple[str, ...] = ()
+    list_filter_date_range_label = "日期范围"
     list_filter_trigger = (
         "submit, change from:.list-filter-select, change from:.list-filter-date, input changed delay:400ms "
         "from:.list-filter-search, search from:.list-filter-search"
@@ -131,7 +166,7 @@ class FilterableListMixin:
 
     def get_list_filter_url(self, **updates: str) -> str:
         params = self.request.GET.copy()
-        allowed = {*self.get_list_filter_params(), "sort"}
+        allowed = {*self.get_list_filter_params(), *self.list_filter_context_params, "sort"}
         for key in tuple(params):
             if key not in allowed:
                 params.pop(key)
@@ -158,32 +193,24 @@ class FilterableListMixin:
         return []
 
     def get_list_filter_active_items(self) -> list[dict[str, str]]:
-        items = []
-        for spec in self.resolved_list_filter_specs:
-            value = self.get_filter_value(spec)
-            if spec.control == "search":
-                value = value.strip()
-            if value:
-                label = next((str(label) for key, label in spec.choices or () if str(key) == value), value)
-                items.append(
-                    {
-                        "label": f"{spec.label}：{label}",
-                        "href": self.get_list_filter_url(**{spec.name: ""}),
-                    }
-                )
-        return items
+        return list_filter_active_items(
+            self.get_list_filter_controls(),
+            self.get_list_filter_url,
+            date_range_label=self.list_filter_date_range_label,
+            status_param=self.list_filter_status_param,
+        )
+
+    @cached_property
+    def list_filter_results_template(self):
+        htmx = getattr(self.request, "htmx", False)
+        if self.list_filter_htmx and htmx and not getattr(htmx, "history_restore_request", False) and self.htmx_partial_name:
+            return f"{super().get_template_names()[0]}#{self.htmx_partial_name}"
+        return None
 
     def get_template_names(self):
-        template_names = super().get_template_names()  # type: ignore[misc]
-        htmx = getattr(self.request, "htmx", False)
-        if (
-            self.list_filter_htmx
-            and htmx
-            and not getattr(htmx, "history_restore_request", False)
-            and self.htmx_partial_name
-        ):
-            return [f"{template_names[0]}#{self.htmx_partial_name}"]
-        return template_names
+        if self.list_filter_results_template:
+            return ["components/list_filter_results.html"]
+        return super().get_template_names()
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)  # type: ignore[misc]
@@ -198,11 +225,14 @@ class FilterableListMixin:
                     control for control in controls if not control.get("advanced") and control["name"] != status
                 ],
                 "list_filter_advanced_controls": advanced,
-                "list_filter_advanced_expanded": any(control["value"] for control in advanced),
-                "list_filter_active_items": self.get_list_filter_active_items() if advanced else [],
+                "list_filter_active_items": self.get_list_filter_active_items(),
+                "list_filter_results_template": self.list_filter_results_template,
                 "list_filter_tabs": self.get_list_filter_tabs() if status else [],
+                "list_filter_status_param": status,
+                "list_filter_has_search": bool(self.get_search_query()),
                 "list_filter_hidden_fields": [{"name": status, "value": active_status}] if active_status else [],
                 "list_filter_url": self.request.path,
+                "list_filter_reset_url": self.get_list_filter_url(**dict.fromkeys(self.get_list_filter_params(), "")),
                 "list_filter_target_id": self.list_filter_target_id,
                 "list_filter_trigger": self.list_filter_trigger,
                 "list_filter_compact": self.list_filter_compact,

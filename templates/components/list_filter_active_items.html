@@ -1,9 +1,14 @@
-<div id="{{ list_filter_target_id }}-active-filters" {% if filter_summary_oob %}hx-swap-oob="true"{% endif %}>
-  {% if list_filter_active_items %}
-    <ul class="mt-2 flex flex-wrap gap-2" aria-label="当前筛选条件">
-      {% for item in list_filter_active_items %}
-        <li><a class="btn btn-ghost btn-xs" href="{{ item.href }}" aria-label="移除{{ item.label }}">{{ item.label }} <span aria-hidden="true">×</span></a></li>
-      {% endfor %}
-    </ul>
+<div id="{{ list_filter_target_id }}-active-filters"{% if filter_summary_oob %} hx-swap-oob="true"{% endif %}>
+  {% if list_filter_active_items or list_filter_has_search %}
+    <div class="mt-2 flex flex-wrap items-center gap-2" aria-label="当前筛选条件">
+      {% if list_filter_active_items and not form.errors and not filter_form.errors %}
+        <ul class="flex flex-wrap gap-2" aria-label="已应用的筛选条件">
+          {% for item in list_filter_active_items %}
+            <li class="min-w-0 max-w-full"><a class="btn btn-outline btn-sm h-auto min-h-8 whitespace-normal wrap-anywhere" href="{{ item.href }}" aria-label="移除{{ item.label }}">{{ item.label }} <span aria-hidden="true">×</span></a></li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      <a class="btn btn-ghost btn-sm" data-list-filter-reset href="{{ list_filter_reset_url|default:list_filter_url }}">清除筛选</a>
+    </div>
   {% endif %}
 </div>

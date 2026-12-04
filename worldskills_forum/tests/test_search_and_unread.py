@@ -49,19 +49,19 @@ class SearchAndUnreadTests(ForumTestCase):
         self.assertEqual(toolbar["hx-get"], response.wsgi_request.path)
         self.assertEqual(toolbar["hx-trigger"], "submit")
         self.assertEqual(toolbar.select_one("input, select")["name"], "q")
-        self.assertIsNotNone(toolbar.select_one('details[open] select[name="year"]'))
-        self.assertIsNotNone(toolbar.select_one('button[type="submit"]'))
+        self.assertIsNotNone(toolbar.select_one('details select[name="year"] option[selected][value="2026"]'))
+        self.assertIsNotNone(toolbar.select_one('noscript button[type="submit"]'))
         summary = BeautifulSoup(response.content, "html.parser").select_one("#forum-topic-list-active-filters")
         remove_year = summary.select_one('a[aria-label="移除年份：2026"]')
         self.assertNotIn("year=", remove_year["href"])
         self.assertIn("q=", remove_year["href"])
         self.assertNotContains(response, "hx-indicator=", html=False)
         self.assertNotContains(response, "loading-spinner", html=False)
-        self.assertContains(response, 'class="list-filter-select select w-full md:select-sm"', html=False)
+        self.assertIsNotNone(toolbar.select_one("select.list-filter-select"))
         self.assertIsNotNone(toolbar.select_one('input.list-filter-search[name="q"]'))
         self.assertContains(response, '<option value="2026" selected>', html=False)
         self.assertNotContains(response, ">筛选</button>", html=False)
-        self.assertContains(response, f'href="{reverse("worldskills_forum:topic_list")}">重置</a>', html=False)
+        self.assertEqual(summary.select_one("[data-list-filter-reset]").get_text(strip=True), "清除筛选")
 
         htmx_response = self.client.get(
             reverse("worldskills_forum:topic_list"),
@@ -96,7 +96,7 @@ class SearchAndUnreadTests(ForumTestCase):
             HTTP_HX_HISTORY_RESTORE_REQUEST="true",
         )
         self.assertContains(response, "<!doctype html>")
-        self.assertContains(response, "高级筛选")
+        self.assertContains(response, "更多筛选")
         self.assertNotContains(response, 'hx-swap-oob="true"')
 
 

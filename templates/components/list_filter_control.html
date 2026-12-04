@@ -1,7 +1,7 @@
 {% if control.type == "select" %}
-  <label class="min-w-0 {% if list_filter_compact %}md:flex-1{% else %}md:w-36 md:shrink-0{% endif %}">
+  <label class="min-w-0 {% if list_filter_compact %}w-fit min-w-32 max-w-full md:max-w-64{% else %}w-full max-w-44 md:w-36{% endif %}">
     <span class="sr-only">{{ control.label }}</span>
-    <select class="list-filter-select select w-full md:select-sm" name="{{ control.name }}">
+    <select class="list-filter-select select w-full" name="{{ control.name }}">
       <option value="">{{ control.empty_label }}</option>
       {% for option in control.choices %}
         <option value="{{ option.value }}"{% if control.value == option.value %} selected{% endif %}>{{ option.label }}</option>
@@ -17,18 +17,19 @@
     </fieldset>
   </details>
 {% elif control.type == "search" %}
-  <label class="col-span-2 min-w-0 {% if not list_filter_compact %}md:min-w-64{% endif %} md:flex-1">
+  <label class="input w-full min-w-0 {% if list_filter_compact %}md:w-72{% else %}md:w-96{% endif %}">
+    <span class="icon-[tabler--search] size-4 shrink-0 text-base-content/60" aria-hidden="true"></span>
     <span class="sr-only">{{ control.label }}</span>
-    <input class="list-filter-search input {% if list_filter_compact %}min-w-0{% endif %} w-full md:input-sm"
+    <input class="list-filter-search min-w-0 grow"
            type="search"
            name="{{ control.name }}"
            value="{{ control.value }}"
            placeholder="{{ control.placeholder }}">
   </label>
 {% elif control.type == "date" %}
-  <label class="flex min-w-0 items-center gap-1 {% if list_filter_compact %}md:flex-1{% else %}md:w-44{% endif %}">
+  <label class="flex w-44 max-w-full items-center gap-1">
     <span class="shrink-0 text-sm">{{ control.placeholder|default:control.label }}</span>
-    <input class="list-filter-date input min-w-0 w-full md:input-sm"
+    <input class="list-filter-date input min-w-0 w-full"
            type="date" name="{{ control.name }}" value="{{ control.value }}"
            aria-label="{{ control.label }}">
   </label>

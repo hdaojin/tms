@@ -133,8 +133,8 @@ class PlanDetailView(TrainingPlanDetailView):
     def get_template_names(self):
         if self.request.htmx:
             fragment = self.request.GET.get("fragment")
-            if fragment == "results":
-                return ["training/schedule_results.html"]
+            if fragment == "results" and not self.request.htmx.history_restore_request:
+                return ["components/list_filter_results.html"]
             if fragment == "actions":
                 return ["training/partials/plan_actions.html"]
         return super().get_template_names()
@@ -145,13 +145,15 @@ class PlanDetailView(TrainingPlanDetailView):
         from .schedule_display import plan_context
 
         context = super().get_context_data(**kwargs)
-        fragment = self.request.GET.get("fragment") if self.request.htmx else None
+        fragment = self.request.GET.get("fragment") if self.request.htmx and not self.request.htmx.history_restore_request else None
         if fragment != "results":
             query = self.request.GET.copy()
             query.pop("fragment", None)
             context["plan_actions"] = plan_actions(self.object, self.request.user, query.urlencode())
         if fragment == "actions":
             return context
+        if fragment == "results":
+            context["list_filter_results_template"] = "training/schedule_results.html"
         context["published_schedule_days"] = self.object.schedule_days.filter(schedule_published_at__isnull=False).count()
         context["schedule_day_count"] = (self.object.end_date - self.object.start_date).days + 1
         context = plan_context(self, context)

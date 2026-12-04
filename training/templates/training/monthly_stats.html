@@ -1,6 +1,7 @@
 {% extends "common/table_page.html" %}{% load date_display %}
 {% block list_results %}
   {% partialdef results inline %}
+    {% if request.htmx and not request.htmx.history_restore_request %}{% include "components/list_filter_tabs.html" with filter_tabs_oob=True %}{% endif %}
     {% if form.errors %}
       <div class="alert alert-error" role="alert">
         <ul>{% for field in form %}{% for error in field.errors %}<li>{{ field.label }}：{{ error }}</li>{% endfor %}{% endfor %}</ul>

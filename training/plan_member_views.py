@@ -103,6 +103,7 @@ def staff_action(request, pk, role):
 
 
 class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
+    list_filter_context_params = ("mode",)
     template_name = "training/plan_members.html"
     title = "计划人员管理"
     title_icon = "icon-[tabler--users]"
@@ -198,7 +199,6 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
             duty_section=staff_context(self.plan, "duty_personnel"),
             list_filter_hidden_fields=[{"name": "mode", "value": self.request.GET["mode"]}]
             if self.adding else [],
-            list_filter_reset_url=f"{self.request.path}?mode={self.request.GET['mode']}" if self.adding else self.request.path,
             participant_action_url=self.return_url(self.request.GET.urlencode()),
         )
         return context
@@ -225,7 +225,6 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
         context = self.get_context_data()
         url = reverse("training:plan_members", args=[self.plan.pk])
         context.update(participant_error=error, messages_oob=True, list_filter_url=url)
-        context["list_filter_reset_url"] = url + ("?mode=add" if self.adding else "")
         response = render(self.request, "training/partials/plan_participant_section.html", context)
         if reset:
             response["HX-Push-Url"] = url

@@ -721,6 +721,7 @@ class TrainingTaskUpdateView(TrainingTaskCreateView, UpdateView):
 
 @method_decorator(vary_on_headers("HX-Request"), name="dispatch")
 class TrainingLogMonthlyStatView(FilterableListMixin, TitleMixin, PermissionRequiredMixin, TemplateView):
+    list_filter_date_range_label = "训练日期"
     template_name = "training/monthly_stats.html"
     title = "训练日志提交统计"
     title_icon = "icon-[tabler--chart-bar]"

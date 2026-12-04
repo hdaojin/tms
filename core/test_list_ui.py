@@ -58,6 +58,29 @@ class ListPageTemplateTests(SimpleTestCase):
 
 
 class FilterToolbarTests(SimpleTestCase):
+    def test_auto_filter_form_has_no_script_fallback_and_preserves_sort(self):
+        request = RequestFactory().get("/users/", {"sort": "-name", "page": "3"})
+        html = render_to_string("components/list_filter_toolbar.html", {
+            "list_filter_url": "/users/", "list_filter_target_id": "list-results",
+            "list_filter_advanced_controls": [{"type": "date", "name": "date", "label": "日期"}],
+            "request": request,
+        })
+        soup = BeautifulSoup(html, "html.parser")
+        form = soup.select_one("form[data-list-filter]")
+        self.assertEqual(form["hx-trigger"], "submit")
+        self.assertEqual(form.select_one('input[name="sort"]')["value"], "-name")
+        self.assertIsNone(form.select_one('input[name="page"]'))
+        self.assertIsNotNone(form.select_one('noscript button[type="submit"]'))
+        self.assertIsNone(form.select_one('button[type="submit"]:not(noscript button)'))
+
+    def test_full_page_filter_keeps_no_script_submit(self):
+        html = render_to_string("components/list_filter_toolbar.html", {
+            "list_filter_url": "/records/", "list_filter_htmx_disabled": True,
+        })
+        soup = BeautifulSoup(html, "html.parser")
+        self.assertFalse(soup.form.has_attr("hx-get"))
+        self.assertIsNotNone(soup.select_one('noscript button[type="submit"]'))
+
     def test_existing_layout_is_default_and_compact_layout_is_opt_in(self):
         controls = [
             {"type": "search", "name": "q", "label": "搜索", "value": "", "placeholder": "姓名"},
@@ -65,13 +88,13 @@ class FilterToolbarTests(SimpleTestCase):
         ]
         context = {"list_filter_controls": controls, "list_filter_url": "/users/", "list_filter_target_id": "list-results"}
         default = BeautifulSoup(render_to_string("components/list_filter_toolbar.html", context), "html.parser")
-        self.assertIn("md:min-w-64", default.select_one('input[name="q"]').parent["class"])
+        self.assertIn("md:w-96", default.select_one('input[name="q"]').parent["class"])
         self.assertIn("md:w-36", default.select_one('select[name="role"]').parent["class"])
         compact = BeautifulSoup(render_to_string("components/list_filter_toolbar.html", {
             **context, "list_filter_compact": True,
         }), "html.parser")
-        self.assertNotIn("md:min-w-64", compact.select_one('input[name="q"]').parent["class"])
-        self.assertIn("md:flex-1", compact.select_one('select[name="role"]').parent["class"])
+        self.assertIn("md:w-72", compact.select_one('input[name="q"]').parent["class"])
+        self.assertIn("w-fit", compact.select_one('select[name="role"]').parent["class"])
 
 
 class ListFilterMixinTests(SimpleTestCase):

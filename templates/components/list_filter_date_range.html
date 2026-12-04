@@ -1,0 +1,35 @@
+<div class="flex flex-wrap items-start gap-1">
+  <details class="relative" data-list-filter-date-range{% if filter_form.errors %} open{% endif %}>
+    <input type="hidden" name="date_from" value="{{ list_filter_date_range.start }}" data-applied-date disabled>
+    <input type="hidden" name="date_to" value="{{ list_filter_date_range.end }}" data-applied-date disabled>
+    <summary class="btn btn-outline">
+      <span class="icon-[tabler--calendar] size-4 shrink-0" aria-hidden="true"></span>
+      {{ list_filter_date_range.label }}
+      <span class="icon-[tabler--chevron-down] size-4 shrink-0" aria-hidden="true"></span>
+    </summary>
+    <div class="mt-2 grid gap-3 rounded-box border border-base-300 bg-base-100 p-3 md:absolute md:z-20 md:w-80 md:shadow-md">
+      <div class="flex flex-wrap gap-1">
+        {% for preset in list_filter_date_range.presets %}
+          <a class="btn btn-sm btn-ghost" href="{{ preset.href }}" data-list-filter-preset
+             data-date-from="{{ preset.start }}" data-date-to="{{ preset.end }}">{{ preset.label }}</a>
+        {% endfor %}
+      </div>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <label class="grid gap-1 text-sm">开始日期
+          <input type="date" class="input w-full min-w-0" name="date_from" data-date-draft="date_from"
+                 value="{{ list_filter_date_range.start }}" aria-describedby="{{ list_filter_target_id }}-date-error">
+        </label>
+        <label class="grid gap-1 text-sm">结束日期
+          <input type="date" class="input w-full min-w-0" name="date_to" data-date-draft="date_to"
+                 value="{{ list_filter_date_range.end }}" aria-describedby="{{ list_filter_target_id }}-date-error">
+        </label>
+      </div>
+      <p id="{{ list_filter_target_id }}-date-error" class="text-sm text-error" role="alert" data-list-filter-date-error hidden>
+        结束日期不能早于开始日期。
+      </p>
+      <div class="flex justify-end">
+        <button class="btn btn-primary btn-sm" type="submit" data-list-filter-apply-date>应用日期</button>
+      </div>
+    </div>
+  </details>
+</div>

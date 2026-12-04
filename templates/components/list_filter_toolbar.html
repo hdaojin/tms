@@ -2,32 +2,38 @@
 通用列表筛选工具栏。
 筛选控件由后端 list_filter_controls 声明，模板统一负责布局、DaisyUI 样式、自动筛选和重置。
 {% endcomment %}
-<form class="rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
+<form class="rounded-box border border-base-300 bg-base-100 p-3"
+      data-list-filter
       method="get"
       action="{{ list_filter_url }}"{% if not list_filter_htmx_disabled %}
       hx-get="{{ list_filter_url }}"
-      hx-trigger="{% if list_filter_submit or list_filter_advanced_controls %}submit{% else %}{{ list_filter_trigger }}{% endif %}"
+      hx-trigger="submit"
       hx-target="#{{ list_filter_target_id }}"
       hx-push-url="true"
       hx-sync="this:replace"{% endif %}>
   {% for field in list_filter_hidden_fields %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endfor %}
-  <div class="grid grid-cols-2 gap-2 md:flex {% if list_filter_compact %}md:items-center{% else %}md:flex-wrap md:items-center{% endif %}">
+  {% if request.GET.sort %}<input type="hidden" name="sort" value="{{ request.GET.sort }}">{% endif %}
+  <div class="flex flex-wrap items-start gap-2">
     {% for control in list_filter_controls %}
       {% include "components/list_filter_control.html" with control=control list_filter_compact=list_filter_compact only %}
     {% endfor %}
-    <div class="col-span-2 flex shrink-0 items-center justify-end gap-1 md:ml-auto">
-      {% if list_filter_submit or list_filter_advanced_controls %}<button class="btn btn-primary md:btn-sm" type="submit">查询</button>{% endif %}
-      <a class="btn btn-ghost px-3 md:btn-sm" href="{{ list_filter_reset_url|default:list_filter_url }}">重置</a>
-    </div>
+    {% if list_filter_date_range %}{% include "components/list_filter_date_range.html" %}{% endif %}
+    {% if list_filter_advanced_controls %}
+      <details class="dropdown max-md:w-full md:shrink-0">
+        <summary class="btn btn-outline">
+          <span class="icon-[tabler--adjustments-horizontal] size-4" aria-hidden="true"></span>
+          更多筛选
+        </summary>
+        <div class="mt-2 grid gap-2 rounded-box border border-base-300 bg-base-100 p-3 md:absolute md:z-20 md:w-96 md:grid-cols-2 md:shadow-md">
+          {% for control in list_filter_advanced_controls %}
+            {% include "components/list_filter_control.html" with control=control only %}
+          {% endfor %}
+        </div>
+      </details>
+    {% endif %}
+    <noscript><button class="btn btn-primary" type="submit">查询</button></noscript>
   </div>
-  {% if list_filter_advanced_controls %}
-    <details class="collapse collapse-arrow mt-2 border border-base-300" {% if list_filter_advanced_expanded %}open{% endif %}>
-      <summary class="collapse-title">高级筛选</summary>
-      <div class="collapse-content grid grid-cols-2 gap-2 md:flex md:flex-wrap">
-        {% for control in list_filter_advanced_controls %}
-          {% include "components/list_filter_control.html" with control=control only %}
-        {% endfor %}
-      </div>
-    </details>
-  {% endif %}
+  <p class="text-sm text-base-content/70" data-list-filter-status role="status" aria-live="polite"></p>
+  <button type="button" class="btn btn-ghost btn-sm" data-list-filter-retry hidden>筛选失败，重试</button>
 </form>
+{% include "components/list_filter_active_items.html" %}

@@ -1,4 +1,7 @@
 # meetings/views.py
+from calendar import monthrange
+from datetime import date, timedelta
+
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -8,6 +11,7 @@ from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.views.generic import CreateView, DetailView, DeleteView, UpdateView
 from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.http import require_GET
 from django.views.decorators.vary import vary_on_headers
@@ -79,10 +83,11 @@ class MeetingListView(FilterableListMixin, PermissionRequiredMixin, TitleMixin, 
     title = "会议记录列表"
     title_icon = "icon-[tabler--calendar-event]"
     permission_required = "meetings.view_meeting"
+    list_filter_date_range_label = "会议日期"
     list_filter_specs = (
         ListFilterSpec("q", "搜索会议", "search", placeholder="搜索会议名称、文件名、上传者姓名或拼音"),
-        ListFilterSpec("date_from", "会议起日", "date", advanced=True),
-        ListFilterSpec("date_to", "会议止日", "date", advanced=True),
+        ListFilterSpec("date_from", "会议起日", "date"),
+        ListFilterSpec("date_to", "会议止日", "date"),
     )
 
     def get_base_queryset(self):
@@ -104,7 +109,31 @@ class MeetingListView(FilterableListMixin, PermissionRequiredMixin, TitleMixin, 
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update(filter_form=self.filter_form, can_upload=can_upload_meeting(self.request.user))
+        today = timezone.localdate()
+        this_month = today.replace(day=1)
+        last_month_end = this_month - timedelta(days=1)
+        presets = (
+            ("本月", this_month, today.replace(day=monthrange(today.year, today.month)[1])),
+            ("上月", last_month_end.replace(day=1), last_month_end),
+            ("今年", date(today.year, 1, 1), date(today.year, 12, 31)),
+        )
+        context.update(
+            filter_form=self.filter_form,
+            can_upload=can_upload_meeting(self.request.user),
+            list_filter_controls=[control for control in context["list_filter_controls"] if control["type"] != "date"],
+            list_filter_date_range={
+                "label": "会议日期",
+                "start": self.request.GET.get("date_from", ""),
+                "end": self.request.GET.get("date_to", ""),
+                "presets": [
+                    {
+                        "label": label, "start": start.isoformat(), "end": end.isoformat(),
+                        "href": self.get_list_filter_url(date_from=start.isoformat(), date_to=end.isoformat()),
+                    }
+                    for label, start, end in presets
+                ],
+            },
+        )
         return context
 
 
