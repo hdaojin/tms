@@ -472,6 +472,14 @@ class TrainingTaskForm(StyledFormMixin, forms.ModelForm):
 
     @transaction.atomic
     def save(self, commit=True):
+        if commit:
+            from .scheduling import require_plan_unarchived
+
+            plan_ids = {self.instance.training_plan_id}
+            if self.instance.pk:
+                plan_ids.update(TrainingTask.objects.filter(pk=self.instance.pk).values_list("training_plan_id", flat=True))
+            for plan in TrainingPlan.objects.select_for_update().filter(pk__in=plan_ids).order_by("pk"):
+                require_plan_unarchived(plan)
         task = super().save(commit=commit)
         if not commit:
             return task

@@ -33,6 +33,8 @@ ARCHIVABLE_HISTORY = PUBLICATION_HISTORY | LOG_EXEMPTION_HISTORY | PARTICIPATION
 
 
 def blocked_reason(plan):
+    if plan.is_archived:
+        return "训练计划已归档，请先解锁后再修改。"
     if plan.logs_locked or plan.training_logs.exists() or plan.training_log_drafts.exists():
         return "该计划已锁定日志，或已有训练日志或草稿，不能删除。"
     if plan.status != TrainingPlan.Status.DRAFT or plan.published_at or plan.schedule_days.filter(schedule_published_at__isnull=False).exists():

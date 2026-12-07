@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from training.models import TrainingPlan, TrainingScheduleDay, TrainingScheduleSlot
-from training.scheduling import audit
+from training.scheduling import audit, require_plan_unarchived
 
 
 class Command(BaseCommand):
@@ -27,6 +27,7 @@ class Command(BaseCommand):
         if not plan or not actor:
             raise CommandError("计划不存在，或操作者不是有效超级管理员。")
         try:
+            require_plan_unarchived(plan)
             from types import SimpleNamespace
             if any(getattr(plan, name) is None for name in TrainingPlan.TIME_FIELDS):
                 raise ValidationError("请先在该计划表单完整配置四个时段时间。")

@@ -13,7 +13,7 @@ from .models import TaskExecution, TrainingPlan, TrainingScheduleDay, TrainingSc
 
 
 def batch_task_drafts(plan, user):
-    if not user.has_perm("training.change_trainingtask"):
+    if plan.is_archived or not user.has_perm("training.change_trainingtask"):
         return None
     drafts = plan.tasks.filter(status="draft")
     if scheduling.can_schedule(user, plan):

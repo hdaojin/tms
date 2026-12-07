@@ -16,7 +16,7 @@
       <p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-base-content/70">
         <span class="font-medium text-base-content">{{ plan.implementation_audience }}{% if plan.implementation_audience %} · {% endif %}{{ plan.training_cycle.skill_project.name }}</span>
         <span>{{ plan.start_date|date:'Y年n月j日' }} 至 {{ plan.end_date|date:'Y年n月j日' }}</span>
-        <span class="badge badge-sm {% if plan.published_at %}badge-success{% else %}badge-ghost{% endif %}">{{ plan.display_status }}</span>
+        <span class="badge badge-sm {% if plan.is_archived %}badge-neutral{% elif plan.published_at %}badge-success{% else %}badge-ghost{% endif %}">{{ plan.display_status }}</span>
         <span>已发布排班 {{ week_published_days }}/{{ week_plan_length }} 天</span>
       </p>
     </div>

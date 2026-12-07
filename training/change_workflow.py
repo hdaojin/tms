@@ -40,6 +40,7 @@ def payload_expired(plan, payload):
 
 
 def apply_payload(plan, payload, actor):
+    service.require_plan_unarchived(plan)
     from .entry_operations import check_guard
     for item in payload:
         if item.get("entry_guard"):
@@ -112,6 +113,8 @@ def affected_coach_ids(plan, payload):
 
 @transaction.atomic
 def create_change(plan, user, payload, reason, *, consultation_confirmed=False):
+    plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+    service.require_plan_unarchived(plan)
     if not reason.strip():
         raise ValidationError("请填写调整原因和实际执行情况。")
 
@@ -164,7 +167,7 @@ def pending_coach_ids(change):
 
 
 def can_review(user, change):
-    if change.status != "pending" or not user.is_active or not user.has_perm("training.view_trainingplan"):
+    if change.training_plan.is_archived or change.status != "pending" or not user.is_active or not user.has_perm("training.view_trainingplan"):
         return False
     pending = pending_coach_ids(change)
     return user.pk in pending if pending else service.can_approve(user, change.training_plan)
@@ -210,6 +213,7 @@ def review(change, user, *, approve, note="", stage=None):
 
 def _review(change, user, *, approve, note, stage, written_files):
     plan = TrainingPlan.objects.select_for_update().get(pk=change.training_plan_id)
+    service.require_plan_unarchived(plan)
     change = TrainingScheduleChange.objects.select_for_update().select_related("training_plan").get(pk=change.pk)
     if change.status != "pending":
         raise ValidationError("该申请已经审批，不能重复处理。")

@@ -16,6 +16,7 @@ from .models import (
     TrainingChangeRecord,
     TrainingCycleMember,
     TrainingPlan,
+    TrainingScheduleChange,
     TrainingScheduleDay,
     TrainingScheduleSlot,
     TrainingTask,
@@ -517,22 +518,72 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             service.assign_competitors(task, self.coach, reason="调整名单", selected=[self.student2.pk])
         service.save_slot_task(self.slot, self.coach, {"title": "结束前允许修改"}, task=task)
 
-    def test_skill_correction_after_start_and_archive_keeps_history(self):
+    def test_archive_freezes_skill_correction_and_other_official_task_writes(self):
         self.ready()
         task = self.new_task()
         service.publish_slot_task(task, self.coach)
         update_execution_facts(task.executions.get(user=self.student), user=self.student, status="in_progress")
-        self.plan.status = "archived"
-        self.plan.save()
         skill = Skill.objects.create(skill_project=self.project, primary_domain=self.linux, name="LDAP")
         service.set_task_skills(task, self.coach, [skill.pk])
         self.assertEqual(task.skill_links.get().skill_id, skill.pk)
         self.assertTrue(task.change_records.filter(action="修正技能关联").exists())
-        service.save_slot_task(self.slot, self.coach, {"title": "改归档任务"}, task=task)
+        self.enterContext(patch("django.utils.timezone.now", return_value=datetime(2026, 1, 3, tzinfo=dt_timezone.utc)))
+        service.set_plan_archive(self.plan, self.admin, archived=True)
+        for actor in (self.coach, self.admin):
+            with self.assertRaises(PermissionDenied):
+                service.set_task_skills(task, actor, [])
+            with self.assertRaises(PermissionDenied):
+                service.save_slot_task(self.slot, actor, {"title": "改归档任务"}, task=task)
+            with self.assertRaises(PermissionDenied):
+                service.assign_competitors(task, actor, reason="调整名单", selected=[self.student.pk])
         task.refresh_from_db()
-        self.assertEqual(task.title, "改归档任务")
-        service.assign_competitors(task, self.coach, reason="调整名单", selected=[self.student.pk])
-        self.assertEqual(task.executions.filter(revoked_at__isnull=True).count(), 1)
+        self.assertEqual(task.title, "部署服务")
+        self.assertEqual(task.executions.filter(revoked_at__isnull=True).count(), 2)
+
+    def test_archive_confirmation_permissions_pending_changes_and_unlock(self):
+        from . import entry_operations, plan_members
+        from .log_management import set_plan_log_lock
+
+        self.ready()
+        url = reverse("training:plan_archive", args=[self.plan.pk])
+        detail = reverse("training:plan_detail", args=[self.plan.pk])
+        self.client.force_login(self.scheduler)
+        self.assertEqual(self.client.post(url, {"action": "archive"}).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(url), "只能归档已发布且已结束")
+        self.enterContext(patch("django.utils.timezone.now", return_value=datetime(2026, 1, 3, tzinfo=dt_timezone.utc)))
+        self.assertContains(self.client.get(url), "确认归档锁定")
+        change = TrainingScheduleChange.objects.create(training_plan=self.plan, requested_by=self.coach, reason="复核", payload=[])
+        self.assertEqual(self.client.post(url, {"action": "archive"}).status_code, 302)
+        self.plan.refresh_from_db()
+        self.assertFalse(self.plan.is_archived)
+        self.assertContains(self.client.get(url), "先处理该计划待审的调整申请")
+        service.review_change(change, self.admin, approve=False)
+        TrainingPlan.objects.filter(pk=self.plan.pk).update(is_priority=True)
+        set_plan_log_lock(actor=self.admin, plan_id=self.plan.pk, locked=True)
+        self.assertEqual(self.client.post(url, {"action": "archive"}).status_code, 302)
+        self.plan.refresh_from_db()
+        self.assertTrue(self.plan.is_archived)
+        self.assertTrue(self.plan.logs_locked)
+        self.assertFalse(self.plan.is_priority)
+        self.assertContains(self.client.get(detail), "已归档")
+        self.assertContains(self.client.get(detail), "解除计划归档")
+        self.assertNotContains(self.client.get(detail), "编辑计划")
+        archive_list = self.client.get(reverse("training:plan_list"), {"scope": "all", "status": "archived"})
+        self.assertContains(archive_list, self.plan.compact_date_title)
+        self.assertFalse(next(row.record.can_edit for row in archive_list.context["table"].rows if row.record.pk == self.plan.pk))
+        self.assertEqual(self.client.post(reverse("training:plan_edit", args=[self.plan.pk])).status_code, 403)
+        with self.assertRaises(PermissionDenied):
+            plan_members.save_roster(self.admin, self.plan, "responsible_coaches", {self.coach.pk})
+        with self.assertRaisesMessage(ValidationError, "已归档"):
+            entry_operations.withdrawal_state(self.plan, self.admin, "plan")
+        self.assertEqual(self.client.post(url, {"action": "unlock"}).status_code, 302)
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.status, TrainingPlan.Status.COMPLETED)
+        self.assertTrue(self.plan.logs_locked)
+        self.assertIn("编辑计划", self.client.get(detail).content.decode())
+        self.assertEqual(set(self.plan.change_records.filter(action__in=["归档训练计划", "解除训练计划归档"])
+                             .values_list("actor_id", flat=True)), {self.admin.pk})
 
     def test_cancel_task_keeps_started_facts_and_blocks_updates(self):
         self.ready()

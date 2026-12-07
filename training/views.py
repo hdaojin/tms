@@ -448,7 +448,7 @@ class TrainingPlanListView(FilterableListMixin, ListPageMixin, TitleMixin, Permi
     )
     status_filter = ListFilterSpec(
         "status", "状态", "select",
-        choices=(("unpublished", "未发布"), ("published", "已发布"), ("completed", "已完成")),
+        choices=(("unpublished", "未发布"), ("published", "已发布"), ("completed", "已完成"), ("archived", "已归档")),
         empty_label="默认状态",
     )
     list_filter_specs = (
@@ -464,21 +464,24 @@ class TrainingPlanListView(FilterableListMixin, ListPageMixin, TitleMixin, Permi
             queryset = my_plans(queryset, self.request.user)
         queryset = queryset.order_by(plan_priority_order(timezone.localdate()), *TrainingPlan._meta.ordering)
         if self.request.user.is_active and self.request.user.is_superuser:
-            return queryset.annotate(can_edit=Value(True, output_field=BooleanField()))
+            return queryset.annotate(can_edit=~Q(status=TrainingPlan.Status.ARCHIVED))
         # 与 plan_manager 的创建人／排班人员范围一致，避免逐行查询。
         scope = Q(created_by=self.request.user)
         if self.request.user.has_perm("training.schedule_trainingplan"):
             scope |= Q(schedulers=self.request.user)
-        manageable = TrainingPlan.objects.filter(pk=OuterRef("pk")).filter(scope)
+        manageable = TrainingPlan.objects.filter(pk=OuterRef("pk")).filter(scope).exclude(status=TrainingPlan.Status.ARCHIVED)
         return queryset.annotate(can_edit=Exists(manageable) if self.request.user.has_perm("training.change_trainingplan") else Value(False, output_field=BooleanField()))
 
     def apply_custom_filters(self, queryset):
         status = self.get_filter_value(self.status_filter)
         if not status:
             if not self.get_filter_value(self.scope_filter):
-                return queryset.filter(end_date__gte=timezone.localdate())
+                return queryset.filter(end_date__gte=timezone.localdate()).exclude(status=TrainingPlan.Status.ARCHIVED)
             return queryset
-        # 与 TrainingPlan.display_status 一致：结束日期过后优先显示已完成。
+        if status == "archived":
+            return queryset.filter(status=TrainingPlan.Status.ARCHIVED)
+        queryset = queryset.exclude(status=TrainingPlan.Status.ARCHIVED)
+        # 与 TrainingPlan.display_status 一致，未归档计划按结束日期显示是否已完成。
         today = timezone.localdate()
         if status == "completed":
             return queryset.filter(end_date__lt=today)

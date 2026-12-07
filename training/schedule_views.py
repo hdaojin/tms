@@ -187,7 +187,7 @@ class PlanDetailView(TrainingPlanDetailView):
                 or plan.schedule_changes.filter(confirmation_users=user).exists()
                 or plan.change_records.filter(task__schedule_slot__coaches=user).exists()
             )
-            if service.privileged(user):
+            if service.privileged(user) and not plan.is_archived:
                 context["can_access_plan_delete"] = True
                 context["plan_delete_reason"] = blocked_reason(plan)
                 if plan.published_at:
@@ -213,10 +213,10 @@ class PlanDetailView(TrainingPlanDetailView):
         from .plan_actions import _reason
         from .plan_delete import blocked_reason
 
-        if fragment is None and service.privileged(self.request.user):
+        if fragment is None and service.privileged(self.request.user) and not self.object.is_archived:
             context["can_access_plan_delete"] = True
             context["plan_delete_reason"] = blocked_reason(self.object)
-        if self.object.published_at and service.privileged(self.request.user):
+        if self.object.published_at and service.privileged(self.request.user) and not self.object.is_archived:
             context["can_withdraw_plan"] = True
             context["withdraw_plan_reason"] = _reason(
                 withdrawal_state, self.object, self.request.user, "plan", preview=False
@@ -260,6 +260,33 @@ def publish_plan(request, pk):
         messages.success(request, "计划已发布。")
         return redirect(return_url(plan, request.POST["return_query"]))
     return _success(request, plan, "计划已发布。")
+
+
+@require_http_methods(["GET", "POST"])
+def archive_plan(request, pk):
+    from .entry_views import return_url
+
+    if not service.privileged(request.user):
+        raise PermissionDenied
+    plan = get_plan(request.user, pk)
+    position = (request.POST if request.method == "POST" else request.GET).get("return_query", "")
+    back_url = return_url(plan, position)
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action not in {"archive", "unlock"}:
+            raise PermissionDenied
+        try:
+            service.set_plan_archive(plan, request.user, archived=action == "archive")
+        except ValidationError as exc:
+            messages.error(request, "；".join(exc.messages))
+            return redirect(request.get_full_path())
+        messages.success(request, "训练计划已归档锁定。" if action == "archive" else "训练计划已解除归档。")
+        return redirect(back_url)
+    title = "解除训练计划归档" if plan.is_archived else "归档锁定训练计划"
+    return render(request, "training/plan_archive.html", {
+        "plan": plan, "position": position, "return_url": back_url,
+        "blocked_reason": "" if plan.is_archived else service.plan_archive_blocked_reason(plan),
+    }, page_title=title)
 
 
 def _success(request, plan, text):
@@ -809,7 +836,8 @@ def clear_slot_tasks(request, pk):
         try:
             data = signing.loads(request.POST.get("token", ""), salt="training.clear_tasks", max_age=600)
             with transaction.atomic():
-                service.TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+                locked_plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+                service.require_plan_unarchived(locked_plan)
                 current = type(slot).objects.select_for_update().get(pk=slot.pk)
                 latest = list(current.tasks.exclude(status="cancelled").order_by("pk").values_list("pk", "updated_at"))
                 if data != state or current.revision != data["revision"] or [[pk, updated.isoformat()] for pk, updated in latest] != data["tasks"]:

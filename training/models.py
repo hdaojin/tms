@@ -487,7 +487,13 @@ class TrainingPlan(models.Model):
         return " · ".join(filter(None, (self.implementation_audience, self.full_title_tail)))
 
     @property
+    def is_archived(self):
+        return self.status == self.Status.ARCHIVED
+
+    @property
     def display_status(self):
+        if self.is_archived:
+            return self.get_status_display()
         if self.end_date < timezone.localdate():
             return "已完成"
         return "已发布" if self.published_at else "未发布"

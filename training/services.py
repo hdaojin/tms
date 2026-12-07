@@ -185,9 +185,12 @@ def save_training_log(log, executions, *, backfill=False, finalize=None):
 
 @transaction.atomic
 def publish_training_task(task, competitor_ids, user=None):
+    from .scheduling import publish_slot_task, require_plan_unarchived
+
+    plan = TrainingPlan.objects.select_for_update().get(pk=task.training_plan_id)
+    require_plan_unarchived(plan)
     task = TrainingTask.objects.select_for_update().get(pk=task.pk)
     if task.schedule_slot_id:
-        from .scheduling import publish_slot_task
         if user is None:
             raise ValidationError("发布计划内任务必须提供操作者。")
         return publish_slot_task(task, user)

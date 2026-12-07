@@ -13,6 +13,7 @@ from .models import (
     TrainingChangeRecord,
     TrainingPlan,
     TrainingPlanStaff,
+    TrainingScheduleChange,
     TrainingScheduleDay,
     TrainingScheduleSlot,
     TrainingTask,
@@ -47,13 +48,21 @@ def _in_role(user, plan, name):
 
 
 def plan_manager(user, plan):
+    return not plan.is_archived and _plan_manager(user, plan)
+
+
+def _plan_manager(user, plan):
     return privileged(user) or (
         user.has_perm("training.change_trainingplan")
-        and (plan.created_by_id == user.pk or can_schedule(user, plan))
+        and (plan.created_by_id == user.pk or _scheduler(user, plan))
     )
 
 
 def can_schedule(user, plan):
+    return not plan.is_archived and _scheduler(user, plan)
+
+
+def _scheduler(user, plan):
     return privileged(user) or (
         user.has_perm("training.schedule_trainingplan")
         and _in_role(user, plan, "schedulers")
@@ -113,12 +122,12 @@ def my_plans(queryset, user):
 
 
 def staff(user, plan):
-    return plan_manager(user, plan) or can_schedule(user, plan) or can_approve(user, plan) or task_manager(user, plan)
+    return _plan_manager(user, plan) or _scheduler(user, plan) or can_approve(user, plan)
 
 
 def can_fill(user, slot, *, create=False, skills_only=False):
     plan = slot.day.training_plan
-    if not plan.published_at or not slot.day.schedule_published_at or not slot_complete(slot) or slot.kind not in ACTIVE_KINDS:
+    if plan.is_archived or not plan.published_at or not slot.day.schedule_published_at or not slot_complete(slot) or slot.kind not in ACTIVE_KINDS:
         return False
     permission = "training.add_trainingtask" if create else "training.change_trainingtask"
     if not user.has_perm(permission):
@@ -242,6 +251,7 @@ def require_rosters(plan):
 @transaction.atomic
 def initialize_schedule(plan):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+    require_plan_unarchived(plan)
     if plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         return
     # 兼容显式初始化旧调用；正常新建表单始终提交计划自己的八个时间字段。
@@ -307,9 +317,46 @@ def plan_snapshot(plan):
     }
 
 
+def require_plan_unarchived(plan):
+    if plan.is_archived:
+        raise ValidationError("训练计划已归档，请先解锁后再修改。")
+
+
+def plan_archive_blocked_reason(plan):
+    if not plan.published_at or plan.end_date >= timezone.localdate():
+        return "只能归档已发布且已结束的训练计划。"
+    if plan.schedule_changes.filter(status=TrainingScheduleChange.Status.PENDING).exists():
+        return "请先处理该计划待审的调整申请。"
+    return ""
+
+
+@transaction.atomic
+def set_plan_archive(plan, actor, *, archived):
+    if not privileged(actor):
+        raise PermissionDenied
+    plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+    if plan.is_archived == archived:
+        return plan
+    if archived and (reason := plan_archive_blocked_reason(plan)):
+        raise ValidationError(reason)
+    before = {"状态": plan.get_status_display(), "优先计划": plan.is_priority}
+    if archived:
+        plan.status = TrainingPlan.Status.ARCHIVED
+        plan.is_priority = False
+    elif not plan.published_at:
+        plan.status = TrainingPlan.Status.DRAFT
+    else:
+        plan.status = TrainingPlan.Status.COMPLETED if plan.end_date < timezone.localdate() else TrainingPlan.Status.PUBLISHED
+    plan.save(update_fields=["status", "is_priority", "updated_at"])
+    audit(plan, actor, "归档训练计划" if archived else "解除训练计划归档",
+          before=before, after={"状态": plan.get_status_display(), "优先计划": plan.is_priority})
+    return plan
+
+
 def check_plan_structure_edit(plan, start_date, end_date, *, changed_periods=()):
     from .plan_clear import has_schedule_content
 
+    require_plan_unarchived(plan)
     if plan.logs_locked:
         raise ValidationError("请先解除训练日志归档锁定，再修改计划日期或时段。")
     if plan.published_at or plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
@@ -424,6 +471,7 @@ def save_plan_definition(form, user):
             if desired:
                 old_priority = TrainingPlan.objects.select_for_update().filter(is_priority=True).first()
                 if old_priority is not None:
+                    require_plan_unarchived(old_priority)
                     old_priority.is_priority = False
                     old_priority.save(update_fields=["is_priority", "updated_at"])
                     audit(old_priority, user, "取消优先计划", before={"优先计划": True}, after={"优先计划": False})
@@ -538,6 +586,7 @@ def _sync_task(task, slot, *, approved=False, actor=None):
 
 
 def _apply_changes(plan, payload, actor=None, *, approved=False, draft_import=False):
+    require_plan_unarchived(plan)
     if not plan.published_at:
         raise ValidationError("请先发布计划，再填写排班。")
     days = {obj.pk: obj for obj in plan.schedule_days.select_for_update().all()}

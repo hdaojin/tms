@@ -91,7 +91,10 @@ def assignment_changes(plan, user_ids, should_change, *, add, now, task_id=None,
 
 
 def apply_assignment_changes(plan, actor, changes, *, add, reason, now):
-    from .scheduling import audit
+    from .scheduling import audit, require_plan_unarchived
+
+    if changes:
+        require_plan_unarchived(plan)
 
     by_task = defaultdict(list)
     for task, user_id, entry in changes:
@@ -149,6 +152,11 @@ def departure_impact(dates, new_date, *, lock=False, now=None):
     impacts = []
     for plan in plans:
         relevant = memberships[plan.pk]
+        if plan.is_archived:
+            log_dates = departure_log_dates(plan, {user_id: proposed[user_id] for user_id in relevant})
+            if log_dates:
+                impacts.append((plan, [], [], log_dates))
+            continue
         task_dates = list(assignment_tasks(plan).filter(schedule_slot__starts_at__gt=now)
                           .order_by("schedule_slot__day__date").values_list("schedule_slot__day__date", flat=True).distinct())
         decisions, _ = date_adjustments(plan, task_dates)

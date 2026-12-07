@@ -17,6 +17,7 @@ urlpatterns = [
     path("plans/<int:pk>/cell-batch/", plan_batch_edit.edit_batch, name="plan_cells_batch"),
     path("plans/<int:pk>/cell/<str:kind>/<int:object_id>/", plan_week.edit_cell, name="plan_cell_edit"),
     path("plans/<int:pk>/publish/", schedule_views.publish_plan, name="plan_publish"),
+    path("plans/<int:pk>/archive/", schedule_views.archive_plan, name="plan_archive"),
     path("plans/<int:pk>/publish-tasks/", entry_views.publish_all_tasks, name="publish_all_tasks"),
     path("plans/<int:pk>/publish-tasks/<int:task_id>/", entry_views.publish_all_tasks, name="publish_single_task"),
     path("plans/<int:pk>/clear/<str:action>/", entry_views.clear_plan, name="plan_clear"),

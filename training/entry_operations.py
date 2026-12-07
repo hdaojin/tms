@@ -430,6 +430,7 @@ def preview_swap(plan, user, command):
 def withdrawal_state(plan, user, level, task_id=None, *, day_id=None, preview=True):
     if not service.privileged(user) or level not in {"task", "day", "schedule", "plan"}:
         raise PermissionDenied
+    service.require_plan_unarchived(plan)
     task = plan.tasks.select_related("schedule_slot__day__training_plan").get(pk=task_id) if level == "task" else None
     published_days = plan.schedule_days.filter(schedule_published_at__isnull=False)
     tasks = plan.tasks.all()

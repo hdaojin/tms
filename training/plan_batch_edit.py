@@ -155,6 +155,7 @@ def edit_batch(request, pk):
         items = _validated_items(data["items"], ((plan.end_date - plan.start_date).days + 1) * 5, allowed_kinds)
         with transaction.atomic():
             plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+            scheduling.require_plan_unarchived(plan)
             if confirm and plan.change_records.filter(action=AUDIT_ACTION, after__batch_key=data["batch_key"]).exists():
                 return JsonResponse({"saved": True})
             rows = _apply(plan, request.user, data["position"], items, data["reason"], data["consultation"])

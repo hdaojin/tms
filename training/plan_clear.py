@@ -24,6 +24,7 @@ def has_schedule_content(plan):
 
 
 def state(plan, user, action, *, preview=True):
+    scheduling.require_plan_unarchived(plan)
     if action not in {"withdraw_tasks", "clear_tasks", "clear_schedule"}:
         raise PermissionDenied
     if action == "withdraw_tasks":

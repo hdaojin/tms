@@ -94,6 +94,20 @@ class ProcessFixture(TrainingFixtureMixin):
 
 
 class TrainingProcessTests(ProcessFixture, TestCase):
+    def test_archived_plan_keeps_progress_feedback_and_personal_tasks_writable(self):
+        task = self.task()
+        execution = task.executions.get(user=self.student)
+        self.enterContext(patch("django.utils.timezone.now", return_value=datetime(2026, 1, 3, tzinfo=dt_timezone.utc)))
+        scheduling.set_plan_archive(self.plan, self.admin, archived=True)
+        progress = process.save_progress(execution, self.student, completed="补录训练结果", problems="")
+        feedback = process.add_feedback(execution, self.coach, "补充指导反馈")
+        personal = process.save_personal_task(self.plan, self.student, {"date": self.plan.start_date, "title": "自主复习"})
+        self.assertEqual(progress.completed, "补录训练结果")
+        self.assertEqual(feedback.content, "补充指导反馈")
+        self.assertEqual(personal.title, "自主复习")
+        self.plan.refresh_from_db()
+        self.assertTrue(self.plan.is_archived)
+
     def test_slot_editor_is_compact_and_cannot_target_another_day(self):
         self.client.force_login(self.admin)
         url = reverse("training:schedule_edit", args=[self.plan.pk])

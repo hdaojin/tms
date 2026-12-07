@@ -21,7 +21,7 @@ def plan_actions(plan, user, return_query):
 
     def action(label, route=None, *args, reason="", description=""):
         url = reverse(f"training:{route}", args=[plan.pk, *args]) if route else ""
-        if route in {"withdraw_publication", "schedule_publish", "publish_all_tasks", "plan_clear"}:
+        if route in {"withdraw_publication", "schedule_publish", "publish_all_tasks", "plan_clear", "plan_archive"}:
             url += query
         return {"label": label, "url": url, "reason": reason, "tooltip": reason or description}
 
@@ -55,13 +55,17 @@ def plan_actions(plan, user, return_query):
     if user.has_perm("training.view_trainingtask"):
         actions.append(action("导出 Excel", "plan_export", description="下载已发布的训练计划 Excel。", reason="" if has_published_days else "至少发布一天排班后才能导出。"))
     if scheduling.privileged(user):
-        actions.extend([
-            action("撤回全部任务发布", "plan_clear", "withdraw_tasks", description="预览并撤回全部已发布任务。",
-                   reason=_reason(plan_clear.state, plan, user, "withdraw_tasks", preview=False)),
-            *[action(label, "withdraw_publication", level, description=f"预览并确认{label}。",
-                     reason=_reason(entry_operations.withdrawal_state, plan, user, level, preview=False))
-              for label, level in (("撤回全部排班发布", "schedule"),)],
-        ])
+        if plan.is_archived:
+            actions.append(action("解除计划归档", "plan_archive"))
+        else:
+            if plan.published_at:
+                actions.append(action("归档锁定计划", "plan_archive", reason=scheduling.plan_archive_blocked_reason(plan)))
+            actions.extend([
+                action("撤回全部任务发布", "plan_clear", "withdraw_tasks", description="预览并撤回全部已发布任务。",
+                       reason=_reason(plan_clear.state, plan, user, "withdraw_tasks", preview=False)),
+                action("撤回全部排班发布", "withdraw_publication", "schedule", description="预览并确认撤回全部排班发布。",
+                       reason=_reason(entry_operations.withdrawal_state, plan, user, "schedule", preview=False)),
+            ])
     if scheduler:
         actions.extend([
             action(label, "plan_clear", key, description=f"预览并确认{label}。", reason=_reason(plan_clear.state, plan, user, key, preview=False))

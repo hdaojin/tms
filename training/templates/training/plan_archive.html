@@ -1,0 +1,29 @@
+{% extends "layouts/app.html" %}
+
+{% block content %}
+  <form method="post" class="card border border-base-300 bg-base-100 shadow-sm">
+    {% csrf_token %}
+    <input type="hidden" name="return_query" value="{{ position }}">
+    <div class="card-body">
+      <h2 class="card-title">{{ plan.full_title }}</h2>
+      {% if blocked_reason %}
+        <p role="alert">{{ blocked_reason }}</p>
+      {% elif plan.is_archived %}
+        <p>解锁后，可按现有权限和审批规则修改计划。</p>
+      {% else %}
+        <p>归档后，计划信息、名单、排班和官方任务均只读。训练完成情况、教练反馈、自主任务和日志继续按各自规则处理。</p>
+        {% if plan.is_priority %}<p>归档时会取消该计划的优先标记。</p>{% endif %}
+      {% endif %}
+      <div class="card-actions justify-end">
+        <a class="btn btn-outline" href="{{ return_url }}">返回训练计划</a>
+        {% if not blocked_reason %}
+          {% if plan.is_archived %}
+            <button class="btn btn-primary" name="action" value="unlock">确认解锁</button>
+          {% else %}
+            <button class="btn btn-primary" name="action" value="archive">确认归档锁定</button>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </form>
+{% endblock %}
