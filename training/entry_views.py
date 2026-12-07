@@ -292,7 +292,7 @@ def publish_schedule(request, pk, day_id=None):
     from . import plan_publish
 
     plan = get_plan(request.user, pk)
-    if not scheduling.can_schedule(request.user, plan):
+    if not scheduling.can_compile(request.user, plan):
         raise PermissionDenied
     if day_id is not None:
         get_object_or_404(plan.schedule_days, pk=day_id)

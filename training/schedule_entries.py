@@ -77,7 +77,8 @@ def entry_context(view, day_table, *, matching_only=False, week_start=None):
     user, plan, params = view.request.user, view.object, view.request.GET
     from .entry_navigation import filters_for, editor_suffix
     suffix = editor_suffix(filters_for(view.request))
-    internal = scheduling.staff(user, plan)
+    can_compile = scheduling.can_compile(user, plan)
+    internal = scheduling.staff(user, plan) or can_compile
     visible_tasks = (
         visible_training_tasks_for(user)
         .filter(training_plan=plan)
@@ -158,7 +159,7 @@ def entry_context(view, day_table, *, matching_only=False, week_start=None):
                 or "—"
             )
             slot.state_label, slot.state_class = slot_state(slot)
-            slot.can_schedule = bool(slot.is_configured and plan.published_at and scheduling.can_schedule(user, plan))
+            slot.can_schedule = bool(slot.is_configured and plan.published_at and can_compile)
             slot.can_fill = not slot.has_active_task and scheduling.can_fill(user, slot, create=True)
             for task in slot.visible_tasks:
                 task.can_edit = task.status != "cancelled" and scheduling.can_fill(user, slot)

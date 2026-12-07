@@ -26,6 +26,7 @@ def plan_actions(plan, user, return_query):
         return {"label": label, "url": url, "reason": reason, "tooltip": reason or description}
 
     scheduler = scheduling.can_schedule(user, plan)
+    compiler = scheduler or scheduling.can_student_compile(user, plan)
     published_days = plan.schedule_days.filter(schedule_published_at__isnull=False)
     has_published_days = bool(plan.published_at and published_days.exists())
     query = "?" + urlencode({"return_query": return_query}) if return_query else ""
@@ -36,7 +37,7 @@ def plan_actions(plan, user, return_query):
         actions.append(action("导入 Excel", "plan_import", reason=reason, description="预览并导入排班和任务草稿。"))
     if user.has_perm("training.add_personaltrainingtask") and plan.participants.filter(user=user).exists():
         actions.append(action("添加自主任务", "personal_create", description="为自己添加自主训练任务。"))
-    if scheduler:
+    if compiler:
         reason = ""
         if not plan.published_at:
             reason = "请先发布训练计划。"
@@ -50,7 +51,7 @@ def plan_actions(plan, user, return_query):
             reason = "请先发布训练计划。"
         elif not drafts.exists():
             reason = "没有待发布的任务草稿。"
-        description = "预览并发布当前符合条件的任务草稿。" if scheduler else "预览并发布本人创建且当前负责的任务草稿。"
+        description = "预览并发布当前符合条件的任务草稿。" if compiler else "预览并发布本人创建且当前负责的任务草稿。"
         actions.append(action("批量发布任务", "publish_all_tasks", reason=reason, description=description))
     if user.has_perm("training.view_trainingtask"):
         actions.append(action("导出 Excel", "plan_export", description="下载已发布的训练计划 Excel。", reason="" if has_published_days else "至少发布一天排班后才能导出。"))

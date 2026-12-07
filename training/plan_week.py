@@ -52,7 +52,7 @@ def week_context(request, plan, params=None):
     selected = min(max(_date(params.get("day") or params.get("date") or params.get("week"), default), first), last)
     params.pop("week", None)
     url = reverse("training:plan_detail", args=[plan.pk])
-    is_scheduler = bool(plan.published_at and scheduling.can_schedule(request.user, plan))
+    is_scheduler = bool(plan.published_at and scheduling.can_compile(request.user, plan))
     requested_mode = params.get("editing")
     params.pop("editing", None)
     params["day"] = selected.isoformat()
@@ -167,7 +167,7 @@ class CellEdit:
                 user, task, title=data.get("title") if data else None,
             )
             return
-        if not plan.published_at or not scheduling.can_schedule(user, plan):
+        if not plan.published_at or not scheduling.can_compile(user, plan):
             raise PermissionDenied
         self.requires_reason = bool(self.day.schedule_published_at and scheduling.was_filled(target) and not scheduling.privileged(user))
         if kind == "day":

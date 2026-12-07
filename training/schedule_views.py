@@ -827,7 +827,7 @@ def clear_slot_tasks(request, pk):
     from django.core import signing
     from django.db import transaction
     slot = _slot(request.user, pk)
-    if not service.can_fill(request.user, slot):
+    if not service.can_fill(request.user, slot, allow_student=False):
         raise PermissionDenied
     plan = slot.day.training_plan
     tasks = list(slot.tasks.exclude(status="cancelled").order_by("pk"))

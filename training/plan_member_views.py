@@ -24,6 +24,7 @@ from .participation_ranges import date_adjustments
 from .plan_members import (
     PlanMemberActionForm, PlanRosterForm, candidates, change_coaches, change_duty, confirm_members,
     eligible_domain_coaches, ordered_duty, preview_members, require_manager, save_domain_coaches, save_roster,
+    save_student_compiler, student_compiler_candidates,
 )
 from .plan_people import eligible_staff
 from .scheduling import visible_plans
@@ -222,6 +223,9 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
             participant_action_url=self.return_url(self.request.GET.urlencode()),
         )
         if not self.adding:
+            context["student_compilers"] = student_compiler_candidates(self.plan).select_related("profile").order_by(
+                "last_name", "first_name", "pk",
+            )
             people = list(eligible_domain_coaches(self.plan).select_related("profile"))
             assignments = {}
             for link_id, coach_id in self.plan.domain_coaches.order_by("coach_id").values_list("cycle_domain_id", "coach_id"):
@@ -267,6 +271,13 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
 
     def post(self, request, *args, **kwargs):
         try:
+            if request.POST.get("stage") == "student_compiler":
+                selected, expected = (request.POST.get(name, "") for name in ("student_compiler", "expected_compiler"))
+                save_student_compiler(request.user, self.plan,
+                                      normalize_ids([selected])[0] if selected else None,
+                                      normalize_ids([expected])[0] if expected else None)
+                messages.success(request, "选手编排人已更新。")
+                return redirect(self.return_url(request.GET.urlencode()) + "#student-compiler")
             if request.POST.get("stage") == "roster":
                 role = request.POST.get("roster")
                 if role != "duty_personnel":

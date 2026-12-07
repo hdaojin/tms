@@ -322,13 +322,14 @@ def visible_training_tasks_for(user, queryset=None):
         return queryset.none()
     if user.is_superuser:
         return queryset
-    from .scheduling import visible_plans
+    from .scheduling import student_compilation_plans, visible_plans
     active_assignment = TaskExecution.objects.filter(training_task_id=OuterRef("pk"), user=user, revoked_at__isnull=True).exclude(status="cancelled")
     queryset = queryset.annotate(_assigned_to_viewer=Exists(active_assignment))
     scheduled = Q(schedule_slot__isnull=False, training_plan__in=visible_plans(user)) & (
         Q(status="published", _assigned_to_viewer=True, training_plan__published_at__isnull=False, schedule_slot__day__schedule_published_at__isnull=False) | Q(schedule_slot__coaches=user)
         | Q(training_plan__schedulers=user) | Q(training_plan__approvers=user)
         | Q(training_plan__created_by=user)
+        | Q(training_plan__in=student_compilation_plans(user), status__in=("draft", "published"))
     )
     domains = scoped_domains_for(user, "training.view_trainingtask")
     return queryset.filter(

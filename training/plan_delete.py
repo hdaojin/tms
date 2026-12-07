@@ -11,13 +11,13 @@ from django.db.models import Q
 from .log_exemptions import ACTIONS as LOG_EXEMPTION_ACTIONS
 from .models import TaskExecution, TrainingChangeRecord, TrainingPlan, TrainingTask
 from .participation_ranges import ACTION as PARTICIPATION_RANGE_ACTION
-from .plan_members import DOMAIN_COACH_ACTION
+from .plan_members import DOMAIN_COACH_ACTION, STUDENT_COMPILER_ACTION
 from .scheduling import privileged
 
 
 # 仅允许随草稿删除的日常保存记录。未知动作及审批等历史继续阻止删除。
 DRAFT_ACTIONS = (
-    DOMAIN_COACH_ACTION,
+    DOMAIN_COACH_ACTION, STUDENT_COMPILER_ACTION,
     "保存计划及职责", "维护负责教练", "维护值班人员", "调整值班顺序",
     "添加计划成员", "退出计划成员", "首次填写排班", "保存排班", "快捷交换排班",
     "保存任务", "添加任务附件", "修正技能关联", "批量追加任务", "导入排班和任务草稿",

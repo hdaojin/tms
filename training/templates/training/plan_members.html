@@ -6,6 +6,28 @@
   {% if not adding %}{% include "training/partials/plan_domain_coaches.html" %}{% endif %}
   {% include "training/partials/plan_staff_section.html" with plan=plan role=duty_section.role current=duty_section.current candidates=duty_section.candidates role_options=duty_section.role_options is_duty=True error=duty_section.error %}
   {% include "training/partials/plan_participant_section.html" %}
+  {% if not adding %}
+    <section id="student-compiler" class="card mt-4 border border-base-300 bg-base-100 shadow-sm" aria-labelledby="student-compiler-title">
+      <div class="card-body gap-3">
+        <h2 id="student-compiler-title" class="card-title">选手编排人</h2>
+        <p class="text-sm text-base-content/70">可编辑并发布本计划的排班和任务，权限只对本计划有效。</p>
+        <form method="post" class="flex flex-wrap items-end gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="stage" value="student_compiler">
+          <input type="hidden" name="expected_compiler" value="{{ plan.student_compiler_id|default_if_none:'' }}">
+          <label class="grid gap-1 text-sm">指定参与选手
+            <select class="select select-sm" name="student_compiler">
+              <option value="">未指定</option>
+              {% for person in student_compilers %}
+                <option value="{{ person.pk }}"{% if person.pk == plan.student_compiler_id %} selected{% endif %}>{{ person.display_name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit" class="btn btn-sm btn-primary">保存编排人</button>
+        </form>
+      </div>
+    </section>
+  {% endif %}
 {% endblock %}
 {% partialdef results %}{% include "training/partials/plan_participant_results.html" %}{% endpartialdef %}
 {% block extra_js %}

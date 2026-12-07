@@ -13,11 +13,15 @@ from .models import TaskExecution, TrainingPlan, TrainingScheduleDay, TrainingSc
 
 
 def batch_task_drafts(plan, user):
-    if plan.is_archived or not user.has_perm("training.change_trainingtask"):
+    if plan.is_archived:
         return None
     drafts = plan.tasks.filter(status="draft")
-    if scheduling.can_schedule(user, plan):
+    if user.has_perm("training.change_trainingtask") and scheduling.can_schedule(user, plan):
         return drafts
+    if scheduling.can_student_compile(user, plan):
+        return drafts.filter(schedule_slot__isnull=False)
+    if not user.has_perm("training.change_trainingtask"):
+        return None
     slots = user.training_schedule_slots.filter(
         day__training_plan=plan, day__schedule_published_at__isnull=False,
         is_configured=True, kind__in=scheduling.ACTIVE_KINDS,
@@ -115,7 +119,7 @@ def publish(plan, user, expected_digest, *, task_id=None, target_ids=None):
 @transaction.atomic
 def preview_schedule(plan, user, *, day_id=None, target_ids=None):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
-    if not scheduling.can_schedule(user, plan):
+    if not scheduling.can_compile(user, plan):
         raise PermissionDenied
     if not plan.published_at:
         raise ValidationError("请先发布计划，再发布排班。")

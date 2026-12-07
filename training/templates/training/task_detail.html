@@ -31,7 +31,7 @@
             {% if can_skills %}<a class="btn btn-outline btn-sm" href="{% url 'training:task_skills' task.pk %}" hx-get="{% url 'training:task_skills' task.pk %}" hx-target="#schedule-editor">维护技能关联</a>{% endif %}
           </div>
         {% endif %}
-        {% if can_edit and task.status == 'draft' %}
+        {% if can_cancel and task.status == 'draft' %}
           <details>
             <summary class="cursor-pointer">取消任务（保留执行历史）</summary>
             <form method="post" action="{% url 'training:task_action' task.pk %}" hx-post="{% url 'training:task_action' task.pk %}" hx-target="#schedule-editor" class="mt-2 flex flex-wrap gap-2">

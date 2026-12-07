@@ -62,6 +62,30 @@ def can_schedule(user, plan):
     return not plan.is_archived and _scheduler(user, plan)
 
 
+def student_compilation_plans(user):
+    if not user.is_active or not user.has_perms(("training.view_trainingplan", "training.view_trainingtask")):
+        return TrainingPlan.objects.none()
+    return TrainingPlan.objects.filter(
+        student_compiler=user, student_compiler__is_active=True, published_at__isnull=False,
+        participants__user=user, participants__is_active=True,
+    ).filter(
+        Q(student_compiler__profile__leave_date__isnull=True)
+        | Q(student_compiler__profile__leave_date__gt=timezone.localdate())
+    ).exclude(status=TrainingPlan.Status.ARCHIVED)
+
+
+def can_student_compile(user, plan):
+    if plan.student_compiler_id != user.pk or user.pk is None:
+        return False
+    if not hasattr(plan, "_student_compiler_allowed"):
+        plan._student_compiler_allowed = student_compilation_plans(user).filter(pk=plan.pk).exists()
+    return plan._student_compiler_allowed
+
+
+def can_compile(user, plan):
+    return can_schedule(user, plan) or can_student_compile(user, plan)
+
+
 def _scheduler(user, plan):
     return privileged(user) or (
         user.has_perm("training.schedule_trainingplan")
@@ -125,10 +149,12 @@ def staff(user, plan):
     return _plan_manager(user, plan) or _scheduler(user, plan) or can_approve(user, plan)
 
 
-def can_fill(user, slot, *, create=False, skills_only=False):
+def can_fill(user, slot, *, create=False, skills_only=False, allow_student=True):
     plan = slot.day.training_plan
     if plan.is_archived or not plan.published_at or not slot.day.schedule_published_at or not slot_complete(slot) or slot.kind not in ACTIVE_KINDS:
         return False
+    if allow_student and can_student_compile(user, plan):
+        return True
     permission = "training.add_trainingtask" if create else "training.change_trainingtask"
     if not user.has_perm(permission):
         return False
@@ -749,7 +775,7 @@ def was_filled(obj):
 @transaction.atomic
 def save_schedule(plan, user, payload, reason="", *, consultation_confirmed=False):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
-    if not can_schedule(user, plan):
+    if not can_compile(user, plan):
         raise PermissionDenied
     if any(item.get("import_task") for item in payload):
         raise ValidationError("Excel 任务须通过空计划导入入口保存。")
@@ -801,7 +827,7 @@ def validate_schedule_day(plan, day, slots, *, all_duty):
 @transaction.atomic
 def publish_schedule(plan, user, *, day_ids=None):
     plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
-    if not can_schedule(user, plan):
+    if not can_compile(user, plan):
         raise PermissionDenied
     if not plan.published_at:
         raise ValidationError("请先发布计划，再发布排班。")
@@ -1082,7 +1108,7 @@ def assign_competitors(task, user, *, selected=None, _publishing=False, reason="
     plan = TrainingPlan.objects.select_for_update().get(pk=task.training_plan_id)
     task = TrainingTask.objects.select_for_update(of=("self",)).select_related("schedule_slot__day__training_plan").get(pk=task.pk)
     import_allowed = _importing and task.schedule_slot_id and bool(plan.published_at and task.schedule_slot.day.schedule_published_at) and can_schedule(user, plan) and not task.schedule_slot.is_locked and (privileged(user) or any(coach.pk == user.pk for coach in task.schedule_slot.coaches.all()) or task.schedule_slot.coaches_all)
-    if not task.schedule_slot_id or (not can_fill(user, task.schedule_slot) and not import_allowed):
+    if not task.schedule_slot_id or (not can_fill(user, task.schedule_slot, allow_student=_publishing) and not import_allowed):
         raise PermissionDenied
     _approved = _approved or privileged(user)
     if task.schedule_slot.is_locked and not _approved:
@@ -1185,7 +1211,7 @@ def publish_slot_task(task, user, *, _approved=False):
 def cancel_task(task, user, reason, *, _approved=False):
     plan = TrainingPlan.objects.select_for_update().get(pk=task.training_plan_id)
     task = TrainingTask.objects.select_for_update(of=("self",)).select_related("schedule_slot__day__training_plan").get(pk=task.pk)
-    if not task.schedule_slot_id or not can_fill(user, task.schedule_slot):
+    if not task.schedule_slot_id or not can_fill(user, task.schedule_slot, allow_student=False):
         raise PermissionDenied
     if not reason.strip():
         raise ValidationError("取消任务需要填写原因。")

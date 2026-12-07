@@ -21,6 +21,7 @@ from .scheduling import audit, check_roster_removal, plan_manager, visible_plans
 
 ROSTER_LABELS = {"responsible_coaches": "负责教练", "duty_personnel": "值班人员"}
 DOMAIN_COACH_ACTION = "维护领域默认教练"
+STUDENT_COMPILER_ACTION = "维护选手编排人"
 
 SALT = "training.plan-members.v2"
 User = get_user_model()
@@ -165,6 +166,34 @@ def require_manager(actor, plan):
     return actor
 
 
+def student_compiler_candidates(plan):
+    return User.objects.filter(
+        is_active=True, training_plan_participations__training_plan=plan,
+        training_plan_participations__is_active=True,
+    ).filter(Q(profile__leave_date__isnull=True) | Q(profile__leave_date__gt=timezone.localdate()))
+
+
+@transaction.atomic
+def save_student_compiler(actor, plan, selected, expected):
+    if selected is not None:
+        list(User.objects.select_for_update(no_key=True).filter(pk=selected))
+    plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+    actor = require_manager(actor, plan)
+    if plan.student_compiler_id != expected:
+        raise ValidationError("选手编排人已变化，请核对后重新保存。")
+    if selected == expected:
+        return
+    if selected is not None:
+        eligible = student_compiler_candidates(plan)
+        candidate = eligible.filter(pk=selected).first()
+        if not candidate or not candidate.has_perms(("training.view_trainingplan", "training.view_trainingtask")):
+            raise ValidationError("请选择本计划中具备计划和任务查看权限的有效参与选手。")
+        require_distinguishable_users(eligible, [selected])
+    plan.student_compiler_id = selected
+    plan.save(update_fields=["student_compiler", "updated_at"])
+    audit(plan, actor, STUDENT_COMPILER_ACTION, before={"选手编排人": expected}, after={"选手编排人": selected})
+
+
 def eligible_domain_coaches(plan):
     return eligible_staff("responsible_coaches", plan).filter(
         pk__in=plan.responsible_coaches.values("pk"),
@@ -304,6 +333,10 @@ def confirm_members(*, actor, plan, token):
             participant = plan.participants.get(user_id=user_id)
             participant.is_active = False
             participant.save(update_fields=["is_active", "updated_at"])
+            if plan.student_compiler_id == user_id:
+                plan.student_compiler_id = None
+                plan.save(update_fields=["student_compiler", "updated_at"])
+                audit(plan, actor, STUDENT_COMPILER_ACTION, before={"选手编排人": user_id}, after={"选手编排人": None})
     after = {"参与选手": sorted(plan.participants.filter(is_active=True).values_list("user_id", flat=True))}
     apply_assignment_changes(plan, actor, changes, add=data["operation"] == "add",
                              reason="添加计划成员" if data["operation"] == "add" else "退出计划成员", now=now)

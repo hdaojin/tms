@@ -363,6 +363,10 @@ class TrainingPlan(models.Model):
     responsible_coaches = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name='+', verbose_name='负责教练')
     duty_personnel = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name='+', verbose_name='值班人员')
     schedulers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="scheduled_training_plans", verbose_name="排班人员")
+    student_compiler = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name="+",
+        verbose_name="选手编排人", null=True, blank=True, editable=False,
+    )
     approvers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="approved_training_plans", verbose_name="审批人员")
     task_managers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="managed_training_plans", verbose_name="任务管理员")
     published_at = models.DateTimeField("计划发布时间", null=True, blank=True)

@@ -239,7 +239,8 @@ def _review(change, user, *, approve, note, stage, written_files):
                     roster = service.duty_ids(plan) if kind == "day" else service.coach_ids(plan)
                 if set(item["roster"]) != roster:
                     raise ValidationError("计划人员名单已变化，请重新提交调整申请。")
-            if kind in {"day", "slot", "swap"} and not service.can_schedule(change.requested_by, plan):
+            if (kind in {"day", "slot"} and not service.can_compile(change.requested_by, plan)
+                    or kind == "swap" and not service.can_schedule(change.requested_by, plan)):
                 raise ValidationError("申请人已无排班权限，请重新申请。")
             if kind == "times" and not service.plan_manager(change.requested_by, plan):
                 raise ValidationError("申请人已无计划修改权限，请重新申请。")

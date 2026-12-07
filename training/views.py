@@ -665,6 +665,7 @@ class TrainingTaskDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
         attachments = content_task.attachments.all() if user.has_perm("training.view_trainingtaskattachment") else ()
         return super().get_context_data(
             can_edit=can_edit, can_skills=can_skills, visible_executions=executions, task_history=history,
+            can_cancel=bool(task.schedule_slot_id and can_fill(user, task.schedule_slot, allow_student=False)),
             description_html=markdown(task.overview), all_day_tasks=all_day_tasks,
             coach_attachments=attachments, status_slot=status_slot,
             **kwargs,
