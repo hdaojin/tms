@@ -1,0 +1,54 @@
+<td class="group mb-2 block rounded-box border border-base-300 text-left align-top lg:mb-0 lg:table-cell lg:rounded-none lg:border-0 lg:border-t lg:border-l">
+  <div class="min-w-0{% if not batch_editing %} rounded-field has-[[data-cell-form]]:bg-primary/5 has-[[data-cell-form]]:ring-1 has-[[data-cell-form]]:ring-primary ring-inset{% endif %}">
+  <div class="min-w-0 px-3 py-2.5">
+    {% if slot and slot.is_configured and slot.matches_filter and slot.content_visible %}
+      <div class="rounded-l-sm border-l-4 border-base-300 pl-2"{% if slot.week_color %} data-domain-color="{{ slot.week_color }}"{% endif %}>
+        <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-base-content/75">
+          <span class="font-semibold lg:hidden">{{ period }}</span>
+          <span>{% if slot.starts_at and slot.ends_at %}{{ slot.starts_at|date:'H:i' }}–{{ slot.ends_at|date:'H:i' }}{% else %}时间待补录{% endif %}</span>
+          {% with task=slot.visible_tasks.0 %}
+            {% if task.status == 'published' %}<span class="badge badge-success badge-soft badge-xs whitespace-nowrap">任务已发布</span>
+            {% elif task.status == 'draft' %}<span class="badge badge-warning badge-soft badge-xs whitespace-nowrap">任务草稿</span>
+            {% elif slot.kind == 'rest' or slot.kind == 'unused' %}<span class="badge badge-ghost badge-xs whitespace-nowrap">{{ slot.domain_label }}</span>
+            {% elif slot.state_label == '待排班' %}<span class="badge badge-ghost badge-xs whitespace-nowrap">待排班</span>
+            {% elif slot.day.schedule_published_at %}<span class="badge badge-info badge-soft badge-xs whitespace-nowrap">排班已发布</span>
+            {% else %}<span class="badge badge-ghost badge-xs whitespace-nowrap">排班草稿</span>{% endif %}
+          {% endwith %}
+        </p>
+        {% if slot.kind != 'rest' and slot.kind != 'unused' and slot.domain_label != '—' %}
+          <p class="mt-1 truncate text-sm" title="{{ slot.domain_label }}{% if slot.coach_label != '—' %} · {{ slot.coach_label|striptags }}{% endif %}"><strong>{{ slot.domain_label }}</strong>{% if slot.coach_label != '—' %}<span class="mx-1.5 text-base-content/40" aria-hidden="true">·</span><span class="text-base-content/85">{{ slot.coach_label|striptags }}</span>{% endif %}</p>
+        {% endif %}
+        {% for task in slot.visible_tasks %}
+          <p class="mt-0.5 wrap-anywhere text-sm group-has-[[data-kind=task]]:hidden"><a class="link link-hover" href="{% url 'training:task_detail' task.pk %}">{{ task.title }}</a></p>
+          {% if task.status == 'draft' and task.can_edit and not batch_editing %}<a class="link link-hover block text-xs" href="{% url 'training:publish_single_task' plan.pk task.pk %}?{{ week_return_query }}">预览发布任务</a>{% endif %}
+        {% endfor %}
+      </div>
+      {% if not batch_editing and week_editing %}
+        <div class="mt-1 flex flex-wrap gap-1 group-has-[[data-cell-form]]:hidden">
+          {% if slot.can_schedule %}
+            {% url 'training:plan_cell_edit' plan.pk 'slot' slot.pk as edit %}
+            {% include "training/partials/plan_cell_link.html" with edit=edit caption="编辑排班" target_id=slot.pk is_slot=True %}
+          {% endif %}
+          {% for task in slot.visible_tasks %}
+            {% if task.can_edit %}
+              {% url 'training:plan_cell_edit' plan.pk 'task' slot.pk as edit %}
+              {% include "training/partials/plan_cell_link.html" with edit=edit caption="编辑任务" target_id=slot.pk is_slot=True %}
+            {% endif %}
+          {% empty %}
+            {% if slot.can_fill %}
+              {% url 'training:plan_cell_edit' plan.pk 'task' slot.pk as edit %}
+              {% include "training/partials/plan_cell_link.html" with edit=edit caption="编辑任务" target_id=slot.pk is_slot=True %}
+            {% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% else %}
+      <p class="text-xs text-base-content/65"><span class="mr-2 font-semibold lg:hidden">{{ period }}</span>{% if not slot or not slot.is_configured %}未启用{% elif not slot.matches_filter %}不符合筛选{% else %}<span aria-label="暂无可见安排">—</span>{% endif %}</p>
+    {% endif %}
+  </div>
+  {% if slot %}<div id="plan-cell-slot-{{ slot.pk }}" data-cell-editor>
+    {% if slot.batch_schedule %}{% include "training/plan_batch_cell.html" with cell=slot.batch_schedule %}{% endif %}
+    {% if slot.batch_task %}{% include "training/plan_batch_cell.html" with cell=slot.batch_task %}{% endif %}
+  </div>{% endif %}
+  </div>
+</td>

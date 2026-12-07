@@ -116,6 +116,7 @@ class PlanPublishTests(ProcessFixture, TestCase):
         self.client.force_login(self.admin)
         url = reverse("training:publish_all_tasks", args=[self.plan.pk])
         preview = self.client.get(url)
+        self.assertContains(preview, f"<strong>{self.plan.implementation_audience}</strong> · {self.plan.full_title_tail}")
         self.assertContains(preview, "待发布任务")
         self.assertContains(preview, "确认发布任务")
         response = self.client.post(url, {"token": preview.context["token"]})
@@ -199,6 +200,7 @@ class DailySchedulePublicationTests(ProcessFixture, TestCase):
     def publish_day(self, day):
         url = reverse("training:schedule_day_publish", args=[self.plan.pk, day.pk])
         preview = self.client.get(url)
+        self.assertContains(preview, f"<strong>{self.plan.implementation_audience}</strong> · {self.plan.full_title_tail}")
         self.assertContains(preview, day.date.isoformat())
         self.assertTrue(preview.context["token"])
         day.refresh_from_db()

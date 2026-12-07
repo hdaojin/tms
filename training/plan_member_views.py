@@ -8,6 +8,7 @@ from django.http import HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from django_tables2 import SingleTableView
 
 from accounts.services.user_management import filter_users, normalize_ids
@@ -22,10 +23,29 @@ from .models import TrainingPlanParticipant
 from .participation_ranges import date_adjustments
 from .plan_members import (
     PlanMemberActionForm, PlanRosterForm, candidates, change_coaches, change_duty, confirm_members,
-    ordered_duty, preview_members, require_manager, save_roster,
+    eligible_domain_coaches, ordered_duty, preview_members, require_manager, save_domain_coaches, save_roster,
 )
 from .plan_people import eligible_staff
 from .scheduling import visible_plans
+
+
+@require_POST
+def domain_coach_action(request, pk, link_id):
+    plan = get_object_or_404(visible_plans(request.user), pk=pk)
+    require_manager(request.user, plan)
+    try:
+        selected = request.POST.getlist("coaches")
+        expected = request.POST.get("expected", "").split(",") if request.POST.get("expected") else []
+        save_domain_coaches(
+            request.user, plan, link_id,
+            set(normalize_ids(selected)) if selected else set(),
+            set(normalize_ids(expected)) if expected else set(),
+        )
+    except ValidationError as exc:
+        messages.error(request, "；".join(exc.messages))
+    else:
+        messages.success(request, "领域默认教练已保存。")
+    return redirect(reverse("training:plan_members", args=[pk]) + f"#domain-coaches-{link_id}")
 
 
 def staff_context(plan, role, *, error=""):
@@ -121,7 +141,7 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
 
     def get_breadcrumb_parents(self):
         return [breadcrumb_link("训练计划", "training:plan_list"),
-                breadcrumb_link(self.plan.title, "training:plan_detail", args=[self.plan.pk])]
+                breadcrumb_link(self.plan.compact_title, "training:plan_detail", args=[self.plan.pk])]
 
     def get_list_filter_specs(self):
         specs = [
@@ -201,6 +221,21 @@ class PlanMembersView(FilterableListMixin, TitleMixin, SingleTableView):
             if self.adding else [],
             participant_action_url=self.return_url(self.request.GET.urlencode()),
         )
+        if not self.adding:
+            people = list(eligible_domain_coaches(self.plan).select_related("profile"))
+            assignments = {}
+            for link_id, coach_id in self.plan.domain_coaches.order_by("coach_id").values_list("cycle_domain_id", "coach_id"):
+                assignments.setdefault(link_id, []).append(coach_id)
+            context["domain_coach_rows"] = [
+                {
+                    "link": link,
+                    "selected": assignments.get(link.pk, []),
+                    "labels": [get_user_display_name(person) for person in people if person.pk in assignments.get(link.pk, [])],
+                    "expected": ",".join(map(str, assignments.get(link.pk, []))),
+                }
+                for link in self.plan.training_cycle.skill_tree_version_links.select_related("technical_domain")
+            ]
+            context["domain_coach_candidates"] = [(person.pk, get_user_display_name(person)) for person in people]
         return context
 
     def return_url(self, query):

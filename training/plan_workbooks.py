@@ -4,6 +4,7 @@ from copy import copy, deepcopy
 from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
+import re
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -22,6 +23,17 @@ TEMPLATE = Path(__file__).parent / "resources" / "templates" / "training_plan.xl
 HEADERS = ["日期", "星期", "时间", "领域", "训练任务", "负责教练", "值班人员", "备注"]
 PERIODS = dict((label, value) for value, label in TrainingScheduleSlot.Period.choices)
 ROUNDTRIP_NOTICE = "每个训练任务单元格导入一项任务，首行为标题，其余行填入训练内容概述并生成子任务。同一时段多个任务导出后再次导入会合并，训练目标请在任务扩展选项维护。"
+
+
+def plan_workbook_filename(plan, *, import_template=False):
+    extension = "-导入模板.xlsx" if import_template else ".xlsx"
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", plan.compact_title)
+    if len(name.encode("utf-8")) + len(extension.encode("utf-8")) > 255:
+        prefix, separator, date_title = name.rpartition(" · ")
+        suffix = f"{separator}{date_title}{extension}"
+        limit = 255 - len(suffix.encode("utf-8"))
+        return prefix.encode("utf-8")[:limit].decode("utf-8", errors="ignore").rstrip(" .") + suffix
+    return name + extension
 
 
 def build_plan_workbook(plan, user=None, *, import_template=False):
@@ -47,7 +59,7 @@ def build_plan_workbook(plan, user=None, *, import_template=False):
 
         if column_index_from_string(key) > 8:
             del sheet.column_dimensions[key]
-    sheet["A1"] = plan.title
+    sheet["A1"] = plan.full_title
     sheet["A1"].data_type = "s"
     sheet["G2"] = HEADERS[6]
     from django.db.models import Prefetch

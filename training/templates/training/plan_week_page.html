@@ -1,0 +1,75 @@
+{% extends "layouts/app.html" %}
+{% load static %}
+{% block container_class %}tms-container-full{% endblock %}
+{% block page_header %}{% endblock %}
+{% block breadcrumbs %}
+<div class="hidden sm:block">{{ block.super }}</div>
+<a class="link link-hover inline-flex items-center gap-1 text-sm sm:hidden" href="{% url 'training:plan_list' %}">
+  <span class="icon-[tabler--chevron-left] size-4" aria-hidden="true"></span>训练计划
+</a>
+{% endblock %}
+{% block content %}
+<div data-plan-workspace class="space-y-4">
+  <header class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 border-b border-base-300 pb-4">
+    <div class="min-w-0">
+      <h1 class="wrap-anywhere text-2xl font-bold tracking-tight sm:text-3xl">{{ plan.compact_date_title }}</h1>
+      <p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-base-content/70">
+        <span class="font-medium text-base-content">{{ plan.implementation_audience }}{% if plan.implementation_audience %} · {% endif %}{{ plan.training_cycle.skill_project.name }}</span>
+        <span>{{ plan.start_date|date:'Y年n月j日' }} 至 {{ plan.end_date|date:'Y年n月j日' }}</span>
+        <span class="badge badge-sm {% if plan.published_at %}badge-success{% else %}badge-ghost{% endif %}">{{ plan.display_status }}</span>
+        <span>已发布排班 {{ week_published_days }}/{{ week_plan_length }} 天</span>
+      </p>
+    </div>
+    <nav class="flex flex-wrap items-center gap-2" aria-label="计划详情">
+      <a class="btn btn-sm btn-outline" href="{{ week_url }}&amp;section=info" data-plan-section="info"><span class="icon-[tabler--info-circle] size-4" aria-hidden="true"></span>计划信息</a>
+      {% if can_see_management %}<a class="btn btn-sm btn-ghost" href="{{ week_url }}&amp;section=people" data-plan-section="people">参与人员</a>{% endif %}
+      {% if can_manage and not plan.published_at %}
+        {% if publish_plan_reason %}<button class="btn btn-primary btn-sm" disabled>发布计划</button><small>{{ publish_plan_reason }}</small>
+        {% else %}<form method="post" action="{% url 'training:plan_publish' plan.pk %}">{% csrf_token %}<input name="return_query" type="hidden" value="{{ week_position }}"><button class="btn btn-primary btn-sm">发布计划</button></form>{% endif %}
+      {% endif %}
+      {% if plan_actions or can_view_activity or can_manage or can_access_plan_delete %}
+      <details class="dropdown dropdown-end">
+        <summary class="btn btn-sm btn-outline">更多操作 <span class="icon-[tabler--chevron-down] size-4" aria-hidden="true"></span></summary>
+        <div class="dropdown-content z-20 mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+          {% if can_view_activity %}
+            <a class="btn btn-ghost btn-sm w-full justify-start" href="{{ week_url }}&amp;section=requests" data-plan-section="requests">调整申请</a>
+            <a class="btn btn-ghost btn-sm w-full justify-start" href="{{ week_url }}&amp;section=history" data-plan-section="history">变更历史</a>
+          {% endif %}
+          {% if can_manage %}<a class="btn btn-ghost btn-sm w-full justify-start" href="{% url 'training:plan_edit' plan.pk %}">编辑计划</a>{% endif %}
+          {% include "training/partials/plan_week_actions.html" %}
+          {% if can_withdraw_plan %}
+            {% if withdraw_plan_reason %}<div class="px-3 py-1.5 text-sm text-base-content/70">撤回计划 <small class="block">{{ withdraw_plan_reason }}</small></div>
+            {% else %}<a class="btn btn-ghost btn-sm w-full justify-start" href="{% url 'training:withdraw_publication' plan.pk 'plan' %}?{{ week_return_query }}">撤回计划</a>{% endif %}
+          {% endif %}
+          {% if can_access_plan_delete %}
+            {% if plan_delete_reason %}<div class="px-3 py-1.5 text-sm text-base-content/70">删除计划 <small class="block">{{ plan_delete_reason }}</small></div>
+            {% else %}<a class="btn btn-ghost btn-sm w-full justify-start text-error" href="{% url 'training:plan_delete' plan.pk %}?{{ week_return_query }}">删除计划</a>{% endif %}
+          {% endif %}
+        </div>
+      </details>
+      {% endif %}
+    </nav>
+  </header>
+  {% include "training/plan_week_grid.html" %}
+  <dialog id="plan-task-dialog" class="modal" aria-labelledby="plan-task-dialog-title">
+    <div class="modal-box max-h-[88dvh] w-11/12 max-w-4xl">
+      <div class="mb-3 flex items-start justify-between gap-3">
+        <h2 id="plan-task-dialog-title" class="text-lg font-bold">编辑任务详细内容</h2>
+        <form method="dialog"><button class="btn btn-ghost btn-sm btn-square" aria-label="关闭">
+          <span class="icon-[tabler--x] size-5" aria-hidden="true"></span>
+        </button></form>
+      </div>
+      <div id="plan-task-editor"></div>
+    </div>
+  </dialog>
+  <nav class="flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="相关训练">
+    <a class="link link-hover" href="{{ week_url }}&amp;section=other" data-plan-section="other">自主任务与历史任务</a>
+  </nav>
+</div>
+{% endblock %}
+{% block extra_js %}
+  <script src="{% static 'js/training-domain-coaches.js' %}" defer></script>
+  <script src="{% static 'js/training-plan-week.js' %}?v=plan-batch-modes" defer></script>
+  <script src="{% static 'js/training-checklist-editor.js' %}" defer></script>
+  <script src="{% static 'meetings/recipients.js' %}" defer></script>
+{% endblock %}

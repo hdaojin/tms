@@ -1,7 +1,7 @@
 from django.urls import path
 from . import board_views, views
 from . import log_template_views as template_views
-from . import schedule_views
+from . import plan_batch_edit, plan_week, schedule_views
 from . import plan_people
 from . import process_views
 from . import workbook_views
@@ -14,6 +14,8 @@ from . import log_ai_views
 
 app_name = "training"
 urlpatterns = [
+    path("plans/<int:pk>/cell-batch/", plan_batch_edit.edit_batch, name="plan_cells_batch"),
+    path("plans/<int:pk>/cell/<str:kind>/<int:object_id>/", plan_week.edit_cell, name="plan_cell_edit"),
     path("plans/<int:pk>/publish/", schedule_views.publish_plan, name="plan_publish"),
     path("plans/<int:pk>/publish-tasks/", entry_views.publish_all_tasks, name="publish_all_tasks"),
     path("plans/<int:pk>/publish-tasks/<int:task_id>/", entry_views.publish_all_tasks, name="publish_single_task"),
@@ -54,6 +56,7 @@ urlpatterns = [
          name="plan_log_exemption_search"),
     path("plans/<int:pk>/edit/", views.TrainingPlanUpdateView.as_view(), name="plan_edit"),
     path("plans/<int:pk>/members/", plan_member_views.PlanMembersView.as_view(), name="plan_members"),
+    path("plans/<int:pk>/members/domains/<int:link_id>/", plan_member_views.domain_coach_action, name="plan_domain_coaches"),
     path("plans/<int:pk>/members/participation/", participation_range_views.participation_ranges, name="participation_ranges"),
     path("plans/<int:pk>/members/history/", historical_roster_views.historical_rosters, name="historical_rosters"),
     path("plans/<int:pk>/members/staff/<str:role>/", plan_member_views.staff_action, name="plan_staff_action"),

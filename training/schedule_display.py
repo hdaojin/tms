@@ -182,31 +182,13 @@ def plan_context(view, context):
     from core.utils.listing import list_filter_active_items
 
     filter_url = reverse("training:plan_detail", args=[plan.pk])
-    domains = [(link.technical_domain_id, link.technical_domain) for link in context["filter_domains"]] + scheduling.SPECIAL_DOMAIN_CHOICES
-    coaches = [(member.user_id, get_user_full_info(member.user)) for member in context["filter_coaches"]]
-    specs = [
-        ("q", "搜索任务或日备注", "search", [], "搜索任务或日备注"),
-        ("date_from", "开始日期", "date", [], "从"),
-        ("date_to", "结束日期", "date", [], "至"),
-        ("period", "时段", "select", context["periods"], ""),
-        ("domain", "领域", "select", domains, ""),
-        ("coach", "负责教练", "select", coaches, ""),
-        ("state", "排班状态", "select", [("pending", "待排班"), ("scheduled", "已排班")], ""),
-        ("mine", "负责范围", "select", [("1", "我负责的时段")], ""),
-    ]
+    context.update(plan_filter_context(plan, filters))
     tab = "details" if is_tasks else "schedule"
     context.update(
         list_filter_url=filter_url,
         list_filter_target_id="list-results",
         list_filter_hidden_fields=[{"name": "tab", "value": tab}, {"name": "fragment", "value": "results"}],
-        list_filter_controls=[
-            {"name": name, "label": label, "type": kind, "value": filters.get(name, ""),
-             "placeholder": placeholder, "empty_label": f"全部{label}",
-             "choices": [{"value": str(value), "label": str(choice)} for value, choice in choices]}
-            for name, label, kind, choices, placeholder in specs
-        ],
     )
-    context["list_filter_controls"].append({"name": "weekday", "label": "星期", "type": "checkboxes", "values": filters.getlist("weekday"), "choices": [{"value": str(index), "label": "星期" + label} for index, label in enumerate("一二三四五六日")]})
     filter_names = {control["name"] for control in context["list_filter_controls"]}
 
     def filter_link(**updates):
@@ -238,3 +220,29 @@ def plan_context(view, context):
     context["operation_field"] = bulk_form["operation"]
     context.update(entries)
     return context
+
+
+def plan_filter_context(plan, filters):
+    links = plan.training_cycle.skill_tree_version_links.select_related("technical_domain")
+    members = plan.training_cycle.members.filter(role="coach").select_related("user__profile")
+    domains = [(link.technical_domain_id, link.technical_domain) for link in links] + scheduling.SPECIAL_DOMAIN_CHOICES
+    coaches = [(member.user_id, get_user_full_info(member.user)) for member in members]
+    specs = [
+        ("q", "搜索任务或日备注", "search", [], "搜索任务或日备注"),
+        ("date_from", "开始日期", "date", [], "从"),
+        ("date_to", "结束日期", "date", [], "至"),
+        ("period", "时段", "select", TrainingScheduleSlot.Period.choices, ""),
+        ("domain", "领域", "select", domains, ""),
+        ("coach", "负责教练", "select", coaches, ""),
+        ("state", "排班状态", "select", [("pending", "待排班"), ("scheduled", "已排班")], ""),
+        ("mine", "负责范围", "select", [("1", "我负责的时段")], ""),
+    ]
+    controls = [
+        {"name": name, "label": label, "type": kind, "value": filters.get(name, ""),
+         "placeholder": placeholder, "empty_label": f"全部{label}",
+         "choices": [{"value": str(value), "label": str(choice)} for value, choice in choices]}
+        for name, label, kind, choices, placeholder in specs
+    ]
+    controls.append({"name": "weekday", "label": "星期", "type": "checkboxes", "values": filters.getlist("weekday"),
+                     "choices": [{"value": str(index), "label": "星期" + label} for index, label in enumerate("一二三四五六日")]})
+    return {"list_filter_controls": controls}

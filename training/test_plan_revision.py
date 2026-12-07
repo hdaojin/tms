@@ -34,7 +34,7 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
 
     def values(self, **overrides):
         return {
-            "training_cycle": self.cycle_obj.pk, "title": "新训练计划",
+            "training_cycle": self.cycle_obj.pk,
             "start_date": "2026-01-01", "end_date": "2026-01-02", "objective": "训练",
             "early_start": "08:10", "early_end": "08:50",
             "morning_start": "09:00", "morning_end": "12:00",
@@ -46,7 +46,7 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
     def create_plan(self, **overrides):
         response = self.client.post(reverse("training:plan_create"), self.values(**overrides))
         self.assertEqual(response.status_code, 302, response.context["form"].errors if response.context else "")
-        return TrainingPlan.objects.get(title=overrides.get("title", "新训练计划"))
+        return TrainingPlan.objects.get(pk=response.url.rstrip("/").rsplit("/", 1)[-1])
 
     def test_defaults_are_persisted_and_admin_rejects_overlaps(self):
         defaults = dict(TrainingPeriodConfig.objects.values_list("period", "start_time"))
@@ -95,7 +95,7 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
         plan.task_managers.add(old_manager)
         plan.source_file = "historical/plan.xlsx"
         plan.save()
-        form = TrainingPlanForm(self.values(title="编辑训练计划"), instance=plan)
+        form = TrainingPlanForm(self.values(objective="调整训练目标"), instance=plan)
         self.assertTrue(form.is_valid(), form.errors)
         scheduling.save_plan_definition(form, self.admin)
         plan.refresh_from_db()
@@ -115,9 +115,9 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
             scheduling.publish_schedule(plan, self.admin)
         response = self.client.get(reverse("training:plan_detail", args=[plan.pk]))
         self.assertEqual(response.status_code, 200)
-        table = response.context["table"]
-        self.assertIn("early", [column.name for column in table.columns])
-        self.assertIn("evening", [column.name for column in table.columns])
+        self.assertContains(response, "未启用", count=4)
+        self.assertContains(response, "早读")
+        self.assertContains(response, "晚上")
         swap = self.client.get(reverse("training:schedule_swap", args=[plan.pk]))
         self.assertEqual(swap.status_code, 403)
 
@@ -216,7 +216,7 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
         template["训练计划"]["D3"] = "综合"
         output = BytesIO()
         template.save(output)
-        draft = self.create_plan(title="待导入训练计划", early_start="", early_end="", evening_start="", evening_end="")
+        draft = self.create_plan(early_start="", early_end="", evening_start="", evening_end="")
         draft.responsible_coaches.add(self.admin)
         draft.duty_personnel.add(self.admin)
         draft.participants.create(user=plan.participants.get().user)
@@ -272,7 +272,7 @@ class PlanRevisionTests(TrainingFixtureMixin, TestCase):
         search = self.client.get(reverse("training:plan_staff_search"), {"role": "schedulers", "q": "ineligible"})
         self.assertEqual(search.json()["results"], [])
         self.assertEqual(self.client.post(reverse("training:plan_create"), self.values(schedulers=[person.pk])).status_code, 200)
-        self.assertFalse(TrainingPlan.objects.filter(title="新训练计划").exists())
+        self.assertFalse(TrainingPlan.objects.exists())
         plan = self.create_plan()
         plan.schedulers.add(person)
         form = TrainingPlanForm(self.values(schedulers=[person.pk]), instance=plan)

@@ -73,7 +73,7 @@ class ScheduleDetailTable(BaseTable):
         return record.day.visible_note
 
 
-def entry_context(view, day_table, *, matching_only=False):
+def entry_context(view, day_table, *, matching_only=False, week_start=None):
     user, plan, params = view.request.user, view.object, view.request.GET
     from .entry_navigation import filters_for, editor_suffix
     suffix = editor_suffix(filters_for(view.request))
@@ -82,7 +82,7 @@ def entry_context(view, day_table, *, matching_only=False):
         visible_training_tasks_for(user)
         .filter(training_plan=plan)
         .exclude(status="cancelled")
-        .only("pk", "schedule_slot_id", "training_plan_id", "title", "status", "order")
+        .only("pk", "schedule_slot_id", "training_plan_id", "title", "status", "order", "updated_at")
         .order_by("order", "pk")
     )
     active_tasks = TrainingTask.objects.filter(schedule_slot_id=OuterRef("pk")).exclude(status="cancelled")
@@ -92,6 +92,8 @@ def entry_context(view, day_table, *, matching_only=False):
     days = plan.schedule_days.prefetch_related("duty_coaches__profile", Prefetch("slots", queryset=slots)).order_by(
         "date"
     )
+    if week_start is not None:
+        days = days.filter(date__range=(week_start, week_start + timedelta(days=6)))
     active_filter = any(
         params.get(key)
         for key in ("q", "date", "date_from", "date_to", "period", "domain", "coach", "state", "mine", "weekday")
@@ -156,7 +158,7 @@ def entry_context(view, day_table, *, matching_only=False):
                 or "—"
             )
             slot.state_label, slot.state_class = slot_state(slot)
-            slot.can_schedule = bool(plan.published_at and scheduling.can_schedule(user, plan))
+            slot.can_schedule = bool(slot.is_configured and plan.published_at and scheduling.can_schedule(user, plan))
             slot.can_fill = not slot.has_active_task and scheduling.can_fill(user, slot, create=True)
             for task in slot.visible_tasks:
                 task.can_edit = task.status != "cancelled" and scheduling.can_fill(user, slot)

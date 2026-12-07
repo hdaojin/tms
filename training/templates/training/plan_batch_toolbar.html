@@ -1,0 +1,30 @@
+<form id="plan-batch-form" data-plan-batch data-position="{{ week_position }}" action="{% url 'training:plan_cells_batch' plan.pk %}" method="post"
+      class="rounded-box border border-primary/30 bg-base-200 p-3">
+  {% csrf_token %}
+  <label class="grid gap-1 text-sm">调整原因和实际执行情况（需要审批时填写）
+    <textarea name="reason" class="textarea textarea-sm w-full" rows="2"></textarea>
+  </label>
+  <label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" name="consultation_confirmed" class="checkbox checkbox-sm">已与相关教练线下沟通并取得同意</label>
+  <div data-batch-errors role="alert" class="mt-2 space-y-1 text-sm text-error"></div>
+</form>
+<dialog id="plan-batch-preview" class="modal">
+  <div class="modal-box max-w-3xl">
+    <h2 class="text-lg font-bold">确认批量保存{% if batch_editing == 'schedule' %}排班{% else %}任务{% endif %}</h2>
+    <p class="mt-2 text-sm" data-batch-summary></p>
+    <div class="mt-3 max-h-[50vh] space-y-2 overflow-auto" data-batch-rows></div>
+    <div class="mt-3 text-sm text-error" role="alert" data-batch-confirm-errors></div>
+    <div class="modal-action">
+      <form method="dialog"><button class="btn btn-sm">返回编辑</button></form>
+      <button type="button" class="btn btn-sm btn-primary" data-batch-confirm>确认保存</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="plan-batch-discard" class="modal">
+  <div class="modal-box">
+    <h2 class="text-lg font-bold">批量修改尚未保存</h2>
+    <div class="modal-action">
+      <form method="dialog"><button class="btn btn-sm">继续编辑</button></form>
+      <a class="btn btn-outline btn-sm" data-confirm-batch-discard href="#">放弃修改</a>
+    </div>
+  </div>
+</dialog>

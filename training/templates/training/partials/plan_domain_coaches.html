@@ -1,0 +1,35 @@
+<section class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm" aria-labelledby="domain-coaches-title">
+  <h2 id="domain-coaches-title" class="text-lg font-semibold">领域默认教练</h2>
+  <p class="mt-1 text-sm text-base-content/70">排班选择领域时自动带入该名单，已保存的时段安排照原名单显示。</p>
+  <div class="mt-3 divide-y divide-base-300 border-y border-base-300">
+    {% for row in domain_coach_rows %}
+      <details id="domain-coaches-{{ row.link.pk }}" class="scroll-mt-24 py-2">
+        <summary class="cursor-pointer list-none">
+          <span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span class="font-semibold">{{ row.link.technical_domain.name }}</span>
+            <span class="text-base-content/75">{{ row.labels|join:"、"|default:"未设置" }}</span>
+            <span class="link link-hover ml-auto">设置</span>
+          </span>
+        </summary>
+        <form method="post" action="{% url 'training:plan_domain_coaches' plan.pk row.link.pk %}" class="mt-3 space-y-3">
+          {% csrf_token %}
+          <input type="hidden" name="expected" value="{{ row.expected }}">
+          <fieldset class="flex flex-wrap gap-x-4 gap-y-2">
+            <legend class="sr-only">{{ row.link.technical_domain.name }}默认教练</legend>
+            {% for id, label in domain_coach_candidates %}
+              <label class="inline-flex items-center gap-2 text-sm">
+                <input type="checkbox" name="coaches" value="{{ id }}" class="checkbox checkbox-sm rounded-sm"{% if id in row.selected %} checked{% endif %}>
+                {{ label }}
+              </label>
+            {% empty %}
+              <p class="text-sm text-base-content/70">请先在负责教练名单中添加教练。</p>
+            {% endfor %}
+          </fieldset>
+          <button class="btn btn-primary btn-sm">保存默认教练</button>
+        </form>
+      </details>
+    {% empty %}
+      <p class="py-2 text-sm text-base-content/70">所属训练周期尚未设置技术领域。</p>
+    {% endfor %}
+  </div>
+</section>

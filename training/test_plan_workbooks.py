@@ -1,6 +1,7 @@
 from io import BytesIO
 from copy import copy
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -64,6 +65,21 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
                     weekday = sheet.cell(row, 2)
                     self.assertEqual(weekday.value, "星期" + "一二三四五六日"[day.weekday()])
                     self.assertEqual(weekday.data_type, "s")
+
+    def test_workbook_downloads_use_compact_filename_and_full_sheet_title(self):
+        self.client.force_login(self.admin)
+        for route, suffix in (("plan_export", ".xlsx"), ("plan_import_template", "-导入模板.xlsx")):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(f"training:{route}", args=[self.plan.pk]))
+                self.assertEqual(response.status_code, 200)
+                filename = response.headers["Content-Disposition"].split("filename*=", 1)[1]
+                charset, _, encoded = filename.split("'", 2)
+                self.assertEqual(
+                    unquote(encoded, encoding=charset),
+                    f"{self.plan.compact_title}{suffix}",
+                )
+                sheet = load_workbook(BytesIO(response.content))["训练计划"]
+                self.assertEqual(sheet["A1"].value, self.plan.full_title)
 
     def test_export_only_contains_viewers_assigned_task_content(self):
         self.task(title="只给选手一的保密任务", assign_all=False, competitors=[self.student.pk])
@@ -199,7 +215,7 @@ class PlanWorkbookTests(ProcessFixture, TestCase):
         self.client.force_login(self.admin)
         publish_url = reverse("training:schedule_publish", args=[self.plan.pk])
         detail = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
-        self.assertContains(detail, f'href="{publish_url}"', html=False)
+        self.assertContains(detail, f'href="{publish_url}?return_query=', html=False)
         preview = self.client.get(publish_url)
         response = self.client.post(publish_url, {"token": preview.context["token"]}, follow=True)
         self.assertContains(response, "已发布排班")

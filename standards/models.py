@@ -5,7 +5,7 @@ from core.code_validators import project_code_validator, validate_immutable_code
 from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models, transaction
 from django.db.models import Q
 
@@ -74,6 +74,11 @@ class TechnicalDomain(models.Model):
     )
     code = models.CharField("领域代码", max_length=50)
     name = models.CharField("领域名称", max_length=120)
+    color = models.CharField(
+        "代表色", max_length=7, blank=True,
+        validators=[RegexValidator(r"\A#[0-9A-Fa-f]{6}\Z", "请输入 #RRGGBB 格式的颜色。")],
+        help_text="用于训练计划中的领域色条。留空时由系统分配。",
+    )
     description = models.TextField("描述", blank=True)
     order = models.PositiveIntegerField("排序", default=0)
     is_active = models.BooleanField("启用", default=True)

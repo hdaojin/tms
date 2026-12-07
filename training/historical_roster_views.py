@@ -60,7 +60,7 @@ def historical_rosters(request, pk):
     context = {
         "title": title, "plan": plan, "members_url": members_url, "can_backfill": can_backfill,
         "breadcrumbs": build_breadcrumbs(request, title, parents=[
-            breadcrumb_link(plan.title, "training:plan_detail", args=[pk]),
+            breadcrumb_link(plan.compact_title, "training:plan_detail", args=[pk]),
             Breadcrumb("计划人员管理", members_url),
         ]),
     }

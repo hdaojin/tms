@@ -1,6 +1,6 @@
 <section id="participants" class="card border border-base-300 bg-base-100 shadow-sm"><div class="card-body">
   <div class="flex flex-wrap items-center gap-3">
-    <h2 class="card-title">{{ plan.title }} · 参与选手</h2>
+    <h2 class="card-title">{{ plan.compact_title }} · 参与选手</h2>
     {% if adding %}<a class="btn btn-outline btn-sm" href="{% url 'training:plan_members' plan.pk %}#participants" hx-get="{% url 'training:plan_members' plan.pk %}?section=participants" hx-push-url="{% url 'training:plan_members' plan.pk %}" hx-target="#participants" hx-swap="outerHTML">已有成员</a>
     {% else %}<a class="btn btn-primary btn-sm" href="?mode=add#participants" hx-get="{% url 'training:plan_members' plan.pk %}?mode=add&amp;section=participants" hx-push-url="{% url 'training:plan_members' plan.pk %}?mode=add" hx-target="#participants" hx-swap="outerHTML">添加成员</a>{% endif %}
     <a class="btn btn-outline btn-sm" href="{% url 'training:participation_ranges' plan.pk %}">按日期调整参与选手</a>

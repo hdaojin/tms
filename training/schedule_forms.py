@@ -1,3 +1,5 @@
+import json
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -54,7 +56,7 @@ class DayScheduleForm(StyledFormMixin, forms.Form):
     date = forms.DateField(
         label="日期", input_formats=["%Y-%m-%d"], widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
     )
-    duty_all = forms.BooleanField(label="全体值班", required=False)
+    duty_all = forms.BooleanField(label="全体值班", required=False, widget=forms.CheckboxInput(attrs={"class": "checkbox checkbox-sm rounded-sm"}))
     duty_coaches = forms.ModelMultipleChoiceField(
         label="值班人员", queryset=get_user_model().objects.none(), required=False
     )
@@ -79,13 +81,18 @@ class SlotScheduleForm(StyledFormMixin, forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
     period = forms.ChoiceField(label="时段", choices=TrainingScheduleSlot.Period.choices, disabled=True)
     domain_choice = forms.ChoiceField(label="领域")
-    coaches_all = forms.BooleanField(label="全体负责", required=False)
+    coaches_all = forms.BooleanField(label="全体负责", required=False, widget=forms.CheckboxInput(attrs={"class": "checkbox checkbox-sm rounded-sm"}))
     coaches = forms.ModelMultipleChoiceField(label="负责教练", queryset=get_user_model().objects.none(), required=False)
 
     def __init__(self, *args, plan, **kwargs):
         super().__init__(*args, **kwargs)
+        from .plan_members import domain_coach_defaults
+
         self.domain_queryset = TechnicalDomain.objects.filter(pk__in=plan.training_cycle.skill_tree_version_links.values("technical_domain_id"))
         self.fields["domain_choice"].choices = [("", "请选择领域"), *[(str(obj.pk), obj.name) for obj in self.domain_queryset], *scheduling.SPECIAL_DOMAIN_CHOICES]
+        if not hasattr(plan, "_domain_coach_defaults"):
+            plan._domain_coach_defaults = json.dumps(domain_coach_defaults(plan), separators=(",", ":"))
+        self.fields["domain_choice"].widget.attrs["data-domain-coach-defaults"] = plan._domain_coach_defaults
         self.fields["coaches"].queryset = annotate_identity_labels(plan_coaches(plan))
         self.fields["coaches"].label_from_instance = get_user_full_info
         kind = self.initial.get("kind", "pending")

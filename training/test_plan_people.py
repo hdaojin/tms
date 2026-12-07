@@ -61,10 +61,9 @@ class PlanPeopleTests(TrainingFixtureMixin, TestCase):
             {
                 "training_cycle": self.period.pk,
                 "competitors": [self.people[-1].pk],
-                "title": "",
                 "start_date": "2026-01-01",
                 "end_date": "2026-01-02",
-                "objective": "训练",
+                "objective": "",
                 **{f"{p}_{edge}": value for p, a, b in [("early", "08:00", "09:00"), ("morning", "09:00", "12:00"), ("afternoon", "14:00", "17:00"), ("evening", "19:00", "21:00")] for edge, value in [("start", a), ("end", b)]},
                 "status": "draft",
                 "schedulers": [self.people[0].pk],
@@ -93,7 +92,6 @@ class PlanPeopleTests(TrainingFixtureMixin, TestCase):
             {
                 "training_cycle": self.period.pk,
                 "competitors": [self.people[-1].pk],
-                "title": "搜索人员后保存",
                 "start_date": "2026-01-01",
                 "end_date": "2026-01-02",
                 "objective": "训练",
@@ -105,7 +103,7 @@ class PlanPeopleTests(TrainingFixtureMixin, TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
-        plan = TrainingPlan.objects.get(title="搜索人员后保存")
+        plan = TrainingPlan.objects.exclude(pk=self.plan.pk).get()
         self.assertSetEqual(set(plan.schedulers.values_list("pk", flat=True)), {self.people[0].pk, self.people[1].pk})
         self.assertEqual(list(plan.approvers.values_list("pk", flat=True)), [self.people[2].pk])
         self.assertFalse(plan.task_managers.exists())
@@ -150,7 +148,7 @@ class PlanPeopleTests(TrainingFixtureMixin, TestCase):
         from .forms import TrainingPlanForm
         form = TrainingPlanForm(instance=self.plan)
         data = {"action": "save"}
-        for name in ("training_cycle", "title", "start_date", "end_date", "objective", *TrainingPlan.TIME_FIELDS):
+        for name in ("training_cycle", "start_date", "end_date", "objective", *TrainingPlan.TIME_FIELDS):
             value = form[name].value()
             if value is not None:
                 data[name] = value.isoformat() if hasattr(value, "isoformat") else value

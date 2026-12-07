@@ -70,7 +70,7 @@ def render(request, template, context=None, *, page_title=None, breadcrumb_paren
     if parents is None:
         parents = [breadcrumb_link("训练计划", "training:plan_list")] if request.user.has_perm("training.view_trainingplan") else []
         if plan and parents and context.get("can_view_plan", True):
-            parents.append(breadcrumb_link(plan.title, "training:plan_detail", args=[plan.pk]))
+            parents.append(breadcrumb_link(plan.compact_title, "training:plan_detail", args=[plan.pk]))
     context.update(
         title=title, title_icon="icon-[tabler--calendar]", breadcrumbs=build_breadcrumbs(request, title, parents)
     )
@@ -126,7 +126,7 @@ class PlanDetailView(TrainingPlanDetailView):
     def get_queryset(self):
         return (
             service.visible_plans(self.request.user)
-            .select_related("training_cycle", "created_by", "screen_listing")
+            .select_related("training_cycle__skill_project", "created_by", "screen_listing")
             .prefetch_related("schedulers", "approvers", "task_managers")
         )
 
@@ -137,26 +137,78 @@ class PlanDetailView(TrainingPlanDetailView):
                 return ["components/list_filter_results.html"]
             if fragment == "actions":
                 return ["training/partials/plan_actions.html"]
+            if fragment == "week-actions" and not self.request.htmx.history_restore_request:
+                return ["training/partials/plan_week_actions.html"]
+            if fragment == "plan-grid" and not self.request.htmx.history_restore_request:
+                return ["training/plan_week_grid.html"]
+        if not self.request.GET.get("section") and self.request.GET.get("tab") not in {"details", "tasks"}:
+            return ["training/plan_week_page.html"]
         return super().get_template_names()
 
     def get_context_data(self, **kwargs):
         from .plan_actions import plan_actions
         from .plan_members import ordered_duty
         from .schedule_display import plan_context
+        from .plan_week import week_context
 
         context = super().get_context_data(**kwargs)
         fragment = self.request.GET.get("fragment") if self.request.htmx and not self.request.htmx.history_restore_request else None
-        if fragment != "results":
+        if fragment == "actions":
             query = self.request.GET.copy()
             query.pop("fragment", None)
             context["plan_actions"] = plan_actions(self.object, self.request.user, query.urlencode())
-        if fragment == "actions":
+            return context
+        section = self.request.GET.get("section", "")
+        if section and section not in {"info", "people", "requests", "history", "other"}:
+            raise Http404
+        if fragment == "week-actions":
+            from .entry_navigation import plan_query
+
+            position = plan_query(self.request.GET).urlencode()
+            context.update(week_position=position, plan_actions=plan_actions(self.object, self.request.user, position))
+            return context
+        context["plan_section"] = section
+        if fragment == "plan-grid":
+            context.update(week_context(self.request, self.object))
+            return context
+        if not section and fragment != "results" and self.request.GET.get("tab") not in {"details", "tasks"}:
+            from .entry_operations import withdrawal_state
+            from .plan_actions import _reason
+            from .plan_delete import blocked_reason
+
+            context.update(week_context(self.request, self.object))
+            user, plan = self.request.user, self.object
+            context["plan_actions"] = plan_actions(plan, user, context["week_position"])
+            context["can_manage"] = service.plan_manager(user, plan)
+            context["can_see_management"] = service.staff(user, plan)
+            context["can_view_activity"] = (
+                context["can_see_management"]
+                or plan.schedule_changes.filter(requested_by=user).exists()
+                or plan.schedule_changes.filter(confirmation_users=user).exists()
+                or plan.change_records.filter(task__schedule_slot__coaches=user).exists()
+            )
+            if service.privileged(user):
+                context["can_access_plan_delete"] = True
+                context["plan_delete_reason"] = blocked_reason(plan)
+                if plan.published_at:
+                    context["can_withdraw_plan"] = True
+                    context["withdraw_plan_reason"] = _reason(withdrawal_state, plan, user, "plan", preview=False)
+            if context["can_manage"] and not plan.published_at:
+                context["publish_plan_reason"] = _reason(service.require_rosters, plan)
             return context
         if fragment == "results":
             context["list_filter_results_template"] = "training/schedule_results.html"
+        elif not section:
+            context["plan_actions"] = plan_actions(self.object, self.request.user, self.request.GET.urlencode())
         context["published_schedule_days"] = self.object.schedule_days.filter(schedule_published_at__isnull=False).count()
         context["schedule_day_count"] = (self.object.end_date - self.object.start_date).days + 1
         context = plan_context(self, context)
+        if section:
+            from .entry_views import return_url
+
+            context["week_back_url"] = return_url(self.object, self.request.GET.urlencode())
+            if section == "people" and not context["can_see_management"]:
+                raise Http404
         from .entry_operations import withdrawal_state
         from .plan_actions import _reason
         from .plan_delete import blocked_reason
@@ -202,6 +254,11 @@ def publish_plan(request, pk):
         service.publish_plan(plan, request.user)
     except ValidationError as exc:
         return _error(request, plan, exc)
+    if request.POST.get("return_query") and not request.htmx:
+        from .entry_views import return_url
+
+        messages.success(request, "计划已发布。")
+        return redirect(return_url(plan, request.POST["return_query"]))
     return _success(request, plan, "计划已发布。")
 
 
@@ -514,6 +571,10 @@ def day_task_edit(request, pk, day_id):
 
 
 def _render_day_tasks(request, plan, day_id, *, written_files=None, saved=False):
+    from .entry_views import return_url
+
+    position = filters_for(request)
+    back_url = return_url(plan, position.urlencode()) if position.get("week") else ""
     day, rows = _day_task_rows(plan, day_id, request.user)
     editable = {str(row["slot"].pk): row for row in rows if row["editable"]}
     applying = request.POST.get("action") == "apply"
@@ -592,6 +653,8 @@ def _render_day_tasks(request, plan, day_id, *, written_files=None, saved=False)
                 if request.htmx:
                     response = _render_day_tasks(request, plan, day_id, saved=True)
                     response["HX-Trigger"] = "scheduleChanged"
+                elif back_url:
+                    return redirect(back_url)
                 else:
                     response = redirect("training:day_task_edit", pk=plan.pk, day_id=day.pk)
                 return row_updates(request, response, plan, [int(key) for key in selected])
@@ -602,6 +665,7 @@ def _render_day_tasks(request, plan, day_id, *, written_files=None, saved=False)
         "common_consultation_confirmed": applying and consultation_confirmed,
         "version": signing.dumps({"user": request.user.pk, "day": day.pk, "slots": version}, salt="training.day-tasks"),
         "is_fragment": bool(request.htmx),
+        "week_back_url": back_url, "entry_filters": position.urlencode(),
     })
 
 
@@ -632,9 +696,15 @@ def task_edit(request, slot_pk=None, pk=None):
     title = request.POST.get("title", "").strip() if request.method == "POST" else None
     approval_required = service.task_edit_requires_approval(request.user, task, title=title)
     consultation_confirmed = request.POST.get("consultation_confirmed") == "1"
+    from .entry_views import return_url
+
+    entry_params = filters_for(request)
+    back_url = return_url(slot.day.training_plan, entry_params.urlencode())
+    plan_dialog = request.htmx and request.headers.get("HX-Target") == "plan-task-editor"
     navigation = {
-        "entry_filters": filters_for(request).urlencode(),
-        "editor_suffix": editor_suffix(filters_for(request)),
+        "entry_filters": entry_params.urlencode(),
+        "editor_suffix": editor_suffix(entry_params),
+        "week_back_url": back_url if (entry_params.get("day") or entry_params.get("week")) and not plan_dialog else "",
         "approval_required": approval_required,
         "consultation_confirmed": consultation_confirmed,
     }
@@ -656,6 +726,11 @@ def task_edit(request, slot_pk=None, pk=None):
                 consultation_confirmed=consultation_confirmed,
             )
             if isinstance(result, TrainingScheduleChange):
+                if plan_dialog:
+                    return HttpResponse(headers={"HX-Reswap": "none", "HX-Trigger": "planTaskSaved"})
+                if (entry_params.get("day") or entry_params.get("week")) and not request.htmx:
+                    messages.success(request, "任务调整申请已提交，审批前原内容保持不变。")
+                    return redirect(back_url)
                 return _success(request, slot.day.training_plan, "任务调整申请已提交，审批前原内容保持不变。")
             task = result
         except ValidationError as exc:
@@ -663,8 +738,14 @@ def task_edit(request, slot_pk=None, pk=None):
         else:
             if request.POST.get("action") == "publish" and task.status == "draft":
                 url = reverse("training:publish_single_task", args=[slot.day.training_plan_id, task.pk])
+                if entry_params.get("day") or entry_params.get("week"):
+                    from urllib.parse import urlencode
+
+                    url += "?" + urlencode({"return_query": entry_params.urlencode()})
                 return HttpResponse(headers={"HX-Redirect": url}) if request.htmx else redirect(url)
             if request.htmx:
+                if plan_dialog:
+                    return HttpResponse(headers={"HX-Reswap": "none", "HX-Trigger": "planTaskSaved"})
                 messages.success(request, "任务已保存；只有已发布任务对选手可见。")
                 approval_required = service.task_edit_requires_approval(request.user, task)
                 form = SlotTaskForm(instance=task, slot=slot, approval_required=approval_required)
@@ -686,6 +767,9 @@ def task_edit(request, slot_pk=None, pk=None):
                 )
                 response["HX-Trigger"] = "scheduleChanged"
                 return row_updates(request, response, slot.day.training_plan, [slot.pk])
+            if entry_params.get("day") or entry_params.get("week"):
+                messages.success(request, "任务已保存。")
+                return redirect(back_url)
             return _success(request, slot.day.training_plan, "任务已保存。")
     return render(
         request,
@@ -811,13 +895,13 @@ def export_plan(request, pk):
         raise PermissionDenied
     if not plan.published_at or not plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         return _error(request, plan, ValidationError("至少发布一天排班后才能导出正式计划。"))
-    from .schedule_export import build_plan_workbook
+    from .plan_workbooks import build_plan_workbook, plan_workbook_filename
     from django.utils.http import content_disposition_header
 
     response = HttpResponse(
         build_plan_workbook(plan, request.user), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-    response["Content-Disposition"] = content_disposition_header(True, f"{plan.title}.xlsx")
+    response["Content-Disposition"] = content_disposition_header(True, plan_workbook_filename(plan))
     return response
 
 

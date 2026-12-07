@@ -14,7 +14,7 @@
         <div class="flex flex-wrap gap-2">
           {% include "training/task_status_badges.html" with task=task slot=status_slot only %}
         </div>
-        <a class="link wrap-break-word self-start" href="{% url 'training:plan_detail' task.training_plan_id %}">{{ task.training_plan.title }}</a>
+        <a class="link wrap-break-word self-start" href="{% url 'training:plan_detail' task.training_plan_id %}">{{ task.training_plan.compact_title }}</a>
         <div class="flex flex-wrap gap-x-3 gap-y-1 text-sm text-base-content/70">
           <time datetime="{{ task.planned_date|date:'Y-m-d' }}">{{ task.planned_date|keep_date_parts }}</time>
           <span>{% if all_day_tasks %}全天{% elif task.schedule_slot %}{{ task.schedule_slot.get_period_display }}{% else %}历史未分时段{% endif %}</span>

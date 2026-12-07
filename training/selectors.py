@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Case, Count, Exists, OuterRef, Q, Value, When
 from django.utils import timezone
 
 from accounts.services.users import annotate_identity_labels, get_user_display_name, user_name_search_ids
@@ -13,6 +13,16 @@ from .models import TaskExecution, TrainingLog, TrainingPlan, TrainingScheduleSl
 
 
 CLOSED_LOG_PLAN_STATUSES = (TrainingPlan.Status.COMPLETED, TrainingPlan.Status.ARCHIVED)
+
+
+def plan_priority_order(day, *, prefix=""):
+    effective = Q(**{
+        f"{prefix}is_priority": True,
+        f"{prefix}published_at__isnull": False,
+        f"{prefix}start_date__lte": day,
+        f"{prefix}end_date__gte": day,
+    }) & ~Q(**{f"{prefix}status__in": CLOSED_LOG_PLAN_STATUSES})
+    return Case(When(effective, then=Value(0)), default=Value(1))
 
 
 def log_reporting_plans(today):
@@ -35,7 +45,7 @@ def log_plan_is_ongoing(plan, today):
 
 def log_plan_choices(plans, today):
     return [
-        (plan.pk, f"{plan.title}（{'进行中' if log_plan_is_ongoing(plan, today) else '已完成'}，{plan.start_date:%Y-%m-%d}）")
+        (plan.pk, f"{plan.compact_title}（{'进行中' if log_plan_is_ongoing(plan, today) else '已完成'}，{plan.start_date:%Y-%m-%d}）")
         for plan in plans
     ]
 
@@ -54,7 +64,7 @@ def _log_plan_participation(user, plans):
 def training_log_statistics_plans_for(user):
     if not user.has_perm("training.view_traininglog_statistics"):
         return TrainingPlan.objects.none()
-    plans = log_reporting_plans(timezone.localdate()).select_related("training_cycle")
+    plans = log_reporting_plans(timezone.localdate()).select_related("training_cycle__skill_project")
     if user.has_perm("training.view_all_traininglog"):
         return plans
     return plans.filter(_log_plan_participation(user, plans))
@@ -63,7 +73,7 @@ def training_log_statistics_plans_for(user):
 def training_log_list_plans_for(user, today):
     if not user.has_perm("training.view_traininglog"):
         return TrainingPlan.objects.none()
-    plans = log_reporting_plans(today)
+    plans = log_reporting_plans(today).select_related("training_cycle__skill_project")
     if user.has_perm("training.view_all_traininglog"):
         return plans
     own_logs = TrainingLog.objects.filter(

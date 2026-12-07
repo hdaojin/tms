@@ -2,7 +2,7 @@
 {% block content %}
 <section class="card border border-base-300 bg-base-100 shadow-sm">
   <div class="card-body">
-    <h2 class="card-title">{{ plan.title }} · 确认添加选手</h2>
+    <h2 class="card-title">{{ plan.compact_title }} · 确认添加选手</h2>
     <p>将添加 {{ preview.rows|length }} 位选手，补分配 {{ preview.task_count }} 项尚未开始的任务。</p>
     <ul class="list-disc pl-5">
       {% for row in preview.rows %}<li>{{ row.name }}</li>{% endfor %}

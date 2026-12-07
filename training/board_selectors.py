@@ -8,6 +8,7 @@ from accounts.services.users import get_user_name
 
 from .models import TaskExecution, TrainingScheduleDay, TrainingScheduleSlot, TrainingTask, TrainingTaskDomain
 from .scheduling import ACTIVE_KINDS
+from .selectors import plan_priority_order
 
 
 def _percentage(count, total):
@@ -94,11 +95,12 @@ def public_board_plans(*, today, now):
         training_plan__start_date__lte=today,
         training_plan__end_date__gte=today,
     )
-    schedule = list(days.select_related("training_plan").only(
-        "training_plan__title", "duty_all",
+    schedule = list(days.select_related("training_plan__training_cycle__skill_project").only(
+        "training_plan__implementation_audience", "training_plan__start_date", "training_plan__end_date",
+        "training_plan__training_cycle__skill_project__name", "duty_all",
     ).prefetch_related(
         Prefetch("duty_coaches", queryset=coach_names), Prefetch("slots", queryset=slots),
-    ).order_by("training_plan__title", "training_plan_id"))
+    ).order_by(plan_priority_order(today, prefix="training_plan__"), "training_plan__title", "training_plan_id"))
     if not schedule:
         return []
 
@@ -146,7 +148,7 @@ def public_board_plans(*, today, now):
             slot = by_period.get(period)
             display_slots.append(_slot_display(period, label, slot, now, tasks_by_slot.get(slot.pk) if slot else None))
         plans.append({
-            "id": day.training_plan_id, "title": day.training_plan.title,
+            "id": day.training_plan_id, "title": day.training_plan.compact_title,
             "duty_coaches": _coach_names(day.duty_coaches, day.duty_all),
             "slots": display_slots, "statistics": _statistics(tasks_by_plan[day.training_plan_id], slots_by_id),
         })

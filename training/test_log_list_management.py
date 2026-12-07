@@ -138,6 +138,9 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         self.assertEqual([row.record.pk for row in response.context["table"].rows], [self.coach_log.pk, self.log.pk])
         self.assertEqual(self.ids(self.client.get(self.url, {"plan": older.pk})), {self.log.pk, self.coach_log.pk})
         self.assertEqual(self.ids(self.client.get(self.url, {"plan": self.other_plan.pk})), {self.other_log.pk})
+        TrainingPlan.objects.filter(pk=older.pk).update(is_priority=True)
+        self.assertEqual(self.client.get(self.url).context["filter_form"].default_plan, older)
+        self.assertContains(self.client.get(self.url, {"plan": "all"}), "全部日志")
         with patch("django.utils.timezone.localdate", return_value=date(2026, 3, 1)):
             response = self.client.get(self.url)
             self.assertEqual(self.ids(response), set())

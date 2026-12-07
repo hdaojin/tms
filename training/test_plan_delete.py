@@ -98,7 +98,7 @@ class PlanDeleteTests(TrainingFixtureMixin, TestCase):
         self.assertIsNone(original.training_plan_id)
         self.assertEqual(original.created_at, published.created_at)
         self.assertEqual(original.actor_id, self.admin.pk)
-        self.assertEqual(original.deleted_plan["title"], self.plan.title)
+        self.assertEqual(original.deleted_plan["title"], self.plan.full_title)
         self.assertEqual(history.get(pk=withdrawn.pk).reason, "计划建错")
         self.assertEqual(history.get(action="删除训练计划").actor_id, self.admin.pk)
 
@@ -122,7 +122,7 @@ class PlanDeleteTests(TrainingFixtureMixin, TestCase):
         self.member.first_name = "选手甲"
         self.member.save(update_fields=["first_name"])
         url = reverse("training:plan_log_exemptions", args=[self.plan.pk])
-        self.assertContains(self.client.get(self.detail), url)
+        self.assertContains(self.client.get(self.detail, {"section": "people"}), url)
         preview = self.client.post(url, {
             "operation": "add", "user": self.member.pk, "start": self.plan.start_date, "reason": "测试免交",
         })

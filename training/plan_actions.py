@@ -21,7 +21,7 @@ def plan_actions(plan, user, return_query):
 
     def action(label, route=None, *args, reason="", description=""):
         url = reverse(f"training:{route}", args=[plan.pk, *args]) if route else ""
-        if route in {"withdraw_publication", "schedule_publish", "publish_all_tasks"}:
+        if route in {"withdraw_publication", "schedule_publish", "publish_all_tasks", "plan_clear"}:
             url += query
         return {"label": label, "url": url, "reason": reason, "tooltip": reason or description}
 
@@ -31,16 +31,9 @@ def plan_actions(plan, user, return_query):
     query = "?" + urlencode({"return_query": return_query}) if return_query else ""
     can_add_tasks = user.has_perm("training.add_trainingtask")
     can_change_tasks = user.has_perm("training.change_trainingtask")
-    unavailable = "暂未开放"
     if scheduler and can_add_tasks:
         reason = _reason(plan_workbooks.check_empty_plan, plan, user) or _reason(scheduling.require_rosters, plan)
         actions.append(action("导入 Excel", "plan_import", reason=reason, description="预览并导入排班和任务草稿。"))
-    actions.extend([
-        action(label, reason=unavailable)
-        for label in ("快速 / 批量排班", "快捷调班", "复制排班") if scheduler
-    ])
-    if scheduler and can_add_tasks:
-        actions.append(action("批量填写任务", reason=unavailable))
     if user.has_perm("training.add_personaltrainingtask") and plan.participants.filter(user=user).exists():
         actions.append(action("添加自主任务", "personal_create", description="为自己添加自主训练任务。"))
     if scheduler:

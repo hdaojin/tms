@@ -12,11 +12,15 @@ from accounts.services.user_management import normalize_ids
 from accounts.services.users import get_user_display_name, require_distinguishable_users
 from core.utils.forms import StyledFormMixin
 
-from .models import TrainingCycle, TrainingCycleMember, TrainingPlan, TrainingPlanDutyOrder, TrainingPlanParticipant
+from .models import (
+    TrainingCycle, TrainingCycleMember, TrainingPlan, TrainingPlanDomainCoach, TrainingPlanDutyOrder,
+    TrainingPlanParticipant,
+)
 from .plan_people import PlanStaffSelect, eligible_staff
 from .scheduling import audit, check_roster_removal, plan_manager, visible_plans
 
 ROSTER_LABELS = {"responsible_coaches": "负责教练", "duty_personnel": "值班人员"}
+DOMAIN_COACH_ACTION = "维护领域默认教练"
 
 SALT = "training.plan-members.v2"
 User = get_user_model()
@@ -67,6 +71,8 @@ def save_roster(actor, plan, role, selected):
         raise ValidationError(f"已发布计划至少保留一名{label}。")
     if selected != before:
         roster.set(selected)
+        if role == "responsible_coaches":
+            plan.domain_coaches.filter(coach_id__in=before - selected).delete()
         if role == "duty_personnel":
             TrainingPlanDutyOrder.objects.filter(training_plan=plan, user_id__in=before - selected).delete()
             max_order = max(TrainingPlanDutyOrder.objects.filter(training_plan=plan).values_list("order", flat=True), default=0)
@@ -157,6 +163,51 @@ def require_manager(actor, plan):
     if not can_manage_members(actor, plan):
         raise PermissionDenied
     return actor
+
+
+def eligible_domain_coaches(plan):
+    return eligible_staff("responsible_coaches", plan).filter(
+        pk__in=plan.responsible_coaches.values("pk"),
+    ).order_by("last_name", "first_name", "pk")
+
+
+def domain_coach_defaults(plan):
+    defaults = {}
+    assignments = plan.domain_coaches.filter(
+        cycle_domain__training_cycle_id=plan.training_cycle_id,
+        coach_id__in=eligible_domain_coaches(plan).values("pk"),
+    ).order_by("coach_id")
+    for domain_id, coach_id in assignments.values_list("cycle_domain__technical_domain_id", "coach_id"):
+        defaults.setdefault(str(domain_id), []).append(str(coach_id))
+    return defaults
+
+
+@transaction.atomic
+def save_domain_coaches(actor, plan, link_id, selected, expected):
+    TrainingCycle.objects.select_for_update().get(pk=plan.training_cycle_id)
+    plan = TrainingPlan.objects.select_for_update().get(pk=plan.pk)
+    actor = require_manager(actor, plan)
+    link = plan.training_cycle.skill_tree_version_links.filter(pk=link_id).first()
+    if link is None:
+        raise ValidationError("该领域不在计划所属训练周期内。")
+    assignments = plan.domain_coaches.filter(cycle_domain=link)
+    current = set(assignments.values_list("coach_id", flat=True))
+    if current != expected:
+        raise ValidationError("该领域的默认教练已被修改，请核对后重新保存。")
+    eligible = eligible_domain_coaches(plan)
+    if selected != set(eligible.filter(pk__in=selected).values_list("pk", flat=True)):
+        raise ValidationError("请选择本计划负责教练名单中的有效教练。")
+    if selected == current:
+        return
+    require_distinguishable_users(eligible, selected - current)
+    assignments.filter(coach_id__in=current - selected).delete()
+    TrainingPlanDomainCoach.objects.bulk_create([
+        TrainingPlanDomainCoach(training_plan=plan, cycle_domain=link, coach_id=pk)
+        for pk in sorted(selected - current)
+    ])
+    audit(plan, actor, DOMAIN_COACH_ACTION,
+          before={"primary_domain": link.technical_domain_id, "coaches": sorted(current)},
+          after={"primary_domain": link.technical_domain_id, "coaches": sorted(selected)})
 
 
 def candidates(plan):

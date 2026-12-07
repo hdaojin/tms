@@ -34,7 +34,7 @@
         <select class="select select-sm" aria-label="用户角色" data-staff-role><option value="">全部用户角色</option>{% for id, label in role_options %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select>
         <div class="flex flex-wrap gap-3" data-staff-candidates>
           {% for item in candidates %}<label class="flex items-center gap-2" data-staff-search-text="{{ item.search }}" data-staff-roles="{{ item.roles }}">
-            <input type="checkbox" class="checkbox checkbox-sm" name="users" value="{{ item.user.pk }}"{% if item.invalid %} disabled{% endif %}>{{ item.label }}{% if item.invalid %}（重名备注未填写或重复）{% endif %}
+            <input type="checkbox" class="checkbox checkbox-sm rounded-sm" name="users" value="{{ item.user.pk }}"{% if item.invalid %} disabled{% endif %}>{{ item.label }}{% if item.invalid %}（重名备注未填写或重复）{% endif %}
             {% if is_duty %}<input class="input input-sm w-24" type="number" min="0" max="2147483647" name="order_{{ item.user.pk }}" value="{{ item.order }}" aria-label="{{ item.label }}排序号">{% endif %}
           </label>{% empty %}<span>暂无可添加人员。</span>{% endfor %}
         </div>

@@ -52,8 +52,11 @@ class SkillProjectForm(ImmutableCodeFormMixin, StyledFormMixin, forms.ModelForm)
 class TechnicalDomainForm(DefaultSkillProjectFormMixin, StyledFormMixin, forms.ModelForm):
     class Meta:
         model = TechnicalDomain
-        fields = ["skill_project", "code", "name", "description", "order", "is_active"]
-        widgets = {"description": forms.Textarea(attrs={"rows": 4})}
+        fields = ["skill_project", "code", "name", "color", "description", "order", "is_active"]
+        widgets = {
+            "color": forms.TextInput(attrs={"placeholder": "#1677C2", "pattern": "#[0-9A-Fa-f]{6}"}),
+            "description": forms.Textarea(attrs={"rows": 4}),
+        }
 
 
 class SkillForm(DefaultSkillProjectFormMixin, StyledFormMixin, forms.ModelForm):

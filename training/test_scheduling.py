@@ -293,7 +293,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         with self.assertRaises(PermissionDenied):
             service.review_change(change, self.admin, approve=True, stage="final")
         self.client.force_login(self.collaborator)
-        detail = reverse("training:plan_detail", args=[self.plan.pk])
+        detail = reverse("training:plan_detail", args=[self.plan.pk]) + "?section=requests"
         self.assertContains(self.client.get(detail), "待教练确认")
         url = reverse("training:schedule_review", args=[change.pk])
         self.assertEqual(self.client.post(url, {"stage": "coach", "decision": "approve"}).status_code, 302)
@@ -587,11 +587,12 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
 
     def test_export_preserves_formula_like_titles_and_notes_as_text(self):
         self.ready()
-        self.plan.title = "=1+1"
+        self.plan.implementation_audience = "=1+1"
         self.plan.save()
         self.day.note = "=HYPERLINK(\"https://example.invalid\")"
         self.day.save()
         sheet = load_workbook(BytesIO(build_plan_workbook(self.plan)))["训练计划"]
+        self.assertEqual(sheet["A1"].value, self.plan.full_title)
         self.assertEqual(sheet["A1"].data_type, "s")
         self.assertEqual(sheet["H3"].data_type, "s")
         self.assertEqual(sheet["A1"].font.name, "仿宋")
@@ -604,12 +605,26 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         response = self.client.post(url, {"title": "只填标题"}, HTTP_HX_REQUEST="true")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "任务已保存；只有已发布任务对选手可见。")
+        self.assertContains(response, f"<strong>{self.plan.implementation_audience}</strong> · {self.plan.compact_title_tail}")
         self.assertContains(response, 'hx-swap-oob="beforeend"')
         self.assertNotContains(response, "<html")
         self.assertEqual(response.headers["HX-Trigger"], "scheduleChanged")
         self.assertEqual(TrainingTask.objects.get(title="只填标题").assign_all, True)
         self.client.force_login(self.student)
         self.assertEqual(self.client.post(url, {"title": "越权"}).status_code, 403)
+
+    def test_plan_task_detail_dialog_returns_to_grid_on_save(self):
+        self.ready()
+        self.client.force_login(self.coach)
+        url = reverse("training:slot_task_create", args=[self.slot.pk])
+        headers = {"HTTP_HX_REQUEST": "true", "HTTP_HX_TARGET": "plan-task-editor"}
+        self.assertContains(self.client.get(url, **headers), 'hx-target="#plan-task-editor"')
+        response = self.client.post(url, {"title": "详细编辑", "overview": "详细说明"}, **headers)
+        self.assertEqual(response["HX-Trigger"], "planTaskSaved")
+        grid = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]), {"fragment": "plan-grid"}, HTTP_HX_REQUEST="true")
+        self.assertContains(grid, "详细编辑")
+        self.assertNotContains(grid, "<html")
+        self.assertEqual(self.slot.tasks.get().overview, "详细说明")
 
     def test_htmx_saves_only_related_row_and_filter_changes_refresh_results(self):
         self.ready()
@@ -669,6 +684,168 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         self.assertNotContains(response, "<html")
         self.assertEqual(len(response.context["table"].data), 1)
 
+    def test_week_cell_duty_save_and_stale_revision(self):
+        self.ready(publish=False)
+        self.client.force_login(self.scheduler)
+        url = reverse("training:plan_cell_edit", args=[self.plan.pk, "day", self.day.pk])
+        form = self.client.get(url, HTTP_HX_REQUEST="true")
+        self.assertContains(form, "值班与备注")
+        data = {"object_id": self.day.pk, "revision": form.context["form"].initial["revision"],
+                "duty_all": "on", "note": "新值班备注", "position": "q=新值班"}
+        saved = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(saved["HX-Retarget"], "#plan-week")
+        self.assertContains(saved, "新值班备注")
+        self.day.refresh_from_db()
+        self.assertEqual(self.day.note, "新值班备注")
+        self.assertTrue(self.day.duty_all)
+        stale = self.client.post(url, data | {"note": "别人的改动"}, HTTP_HX_REQUEST="true")
+        self.assertContains(stale, "记录已被更新")
+        self.assertContains(stale, "别人的改动")
+        self.day.refresh_from_db()
+        self.assertEqual(self.day.note, "新值班备注")
+
+    def test_plan_domain_coaches_prefill_is_scoped_to_plan_and_keeps_saved_slot(self):
+        import json
+        from .plan_members import domain_coach_defaults, save_roster
+
+        self.ready(publish=False)
+        self.client.force_login(self.admin)
+        link = self.cycle_obj.skill_tree_version_links.get(technical_domain=self.linux)
+        url = reverse("training:plan_domain_coaches", args=[self.plan.pk, link.pk])
+        self.assertEqual(self.client.post(url, {"coaches": [self.student.pk]}).status_code, 302)
+        self.assertFalse(self.plan.domain_coaches.exists())
+        self.assertEqual(self.client.post(url, {"coaches": [self.scheduler.pk]}).status_code, 302)
+        self.assertEqual(domain_coach_defaults(self.plan), {str(self.linux.pk): [str(self.scheduler.pk)]})
+        self.assertEqual(set(self.slot.coaches.values_list("pk", flat=True)), {self.coach.pk, self.collaborator.pk})
+        cell = self.client.get(reverse("training:plan_cell_edit", args=[self.plan.pk, "slot", self.slot.pk]), HTTP_HX_REQUEST="true")
+        self.assertEqual(json.loads(cell.context["form"].fields["domain_choice"].widget.attrs["data-domain-coach-defaults"]),
+                         {str(self.linux.pk): [str(self.scheduler.pk)]})
+        self.assertContains(cell, "data-coach-adjustment")
+        self.assertEqual(self.client.post(url, {"coaches": [self.collaborator.pk]}).status_code, 302)
+        self.assertEqual(domain_coach_defaults(self.plan), {str(self.linux.pk): [str(self.scheduler.pk)]})
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.post(url, {"coaches": [self.scheduler.pk]}).status_code, 403)
+        save_roster(self.admin, self.plan, "responsible_coaches", {self.coach.pk, self.collaborator.pk, self.approver.pk})
+        self.assertFalse(self.plan.domain_coaches.exists())
+
+    def test_week_cell_task_save_preserves_details_and_respects_visibility(self):
+        self.ready()
+        self.client.force_login(self.coach)
+        url = reverse("training:plan_cell_edit", args=[self.plan.pk, "task", self.slot.pk])
+        page = self.client.get(url, HTTP_HX_REQUEST="true")
+        self.assertNotContains(page, 'name="overview"')
+        data = {"revision": page.context["form"].initial["revision"], "title": "周表任务"}
+        saved = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(saved["HX-Retarget"], "#plan-week")
+        task = self.slot.tasks.get()
+        self.assertEqual(task.status, "draft")
+        TrainingTask.objects.filter(pk=task.pk).update(requirements="完整编辑页的目标", overview="完整编辑页的概要")
+        updated_form = self.client.get(url, HTTP_HX_REQUEST="true")
+        data.update(revision=updated_form.context["form"].initial["revision"], title="新标题", overview="新的概要")
+        self.assertContains(self.client.post(url, data, HTTP_HX_REQUEST="true"), "任务已保存")
+        task.refresh_from_db()
+        self.assertEqual(task.title, "新标题")
+        self.assertEqual(task.overview, "完整编辑页的概要")
+        self.assertEqual(task.requirements, "完整编辑页的目标")
+        self.client.force_login(self.student)
+        plan_url = reverse("training:plan_detail", args=[self.plan.pk])
+        self.assertNotContains(self.client.get(plan_url, {"editing": 1}), task.title)
+        self.assertEqual(self.client.post(url, data).status_code, 403)
+        service.publish_slot_task(task, self.coach)
+        self.assertContains(self.client.get(plan_url), task.title)
+
+    def test_week_cell_published_schedule_submits_approval(self):
+        self.ready()
+        self.client.force_login(self.scheduler)
+        url = reverse("training:plan_cell_edit", args=[self.plan.pk, "slot", self.slot.pk])
+        form = self.client.get(url, HTTP_HX_REQUEST="true")
+        self.assertContains(form, "提交审批")
+        result = self.client.post(url, {
+            "object_id": self.slot.pk, "revision": form.context["form"].initial["revision"],
+            "domain_choice": str(self.linux.pk), "coaches": [self.coach.pk],
+            "reason": "调整负责教练", "consultation_confirmed": "1",
+        }, HTTP_HX_REQUEST="true")
+        self.assertContains(result, "已提交审批")
+        self.assertIn(self.collaborator, self.slot.coaches.all())
+        self.assertTrue(self.plan.schedule_changes.filter(requested_by=self.scheduler, status="pending").exists())
+
+    def test_plan_batch_previews_schedule_and_tasks_separately(self):
+        self.ready()
+        self.client.force_login(self.scheduler)
+        detail = reverse("training:plan_detail", args=[self.plan.pk])
+        default_page = self.client.get(detail)
+        self.assertContains(default_page, "批量编辑排班")
+        self.assertContains(default_page, "批量编辑任务")
+        self.assertNotContains(default_page, "按时段编辑")
+        self.assertNotContains(default_page, "data-batch-cell")
+        schedule_page = self.client.get(detail, {"editing": "schedule"})
+        self.assertContains(schedule_page, "批量保存排班")
+        self.assertContains(schedule_page, 'data-kind="day" data-batch-cell')
+        self.assertContains(schedule_page, 'data-kind="slot" data-batch-cell')
+        self.assertNotContains(schedule_page, 'data-kind="task" data-batch-cell')
+        task_page = self.client.get(detail, {"editing": "task"})
+        self.assertContains(task_page, "批量保存任务")
+        self.assertContains(task_page, 'data-kind="task" data-batch-cell')
+        self.assertNotContains(task_page, 'data-kind="day" data-batch-cell')
+        self.assertNotContains(task_page, 'data-kind="slot" data-batch-cell')
+        endpoint = reverse("training:plan_cells_batch", args=[self.plan.pk])
+        items = [
+            {"kind": "day", "id": self.day.pk, "fields": [
+                ["object_id", str(self.day.pk)], ["revision", str(self.day.revision)], ["duty_all", "on"],
+                ["note", "调整值班备注"],
+            ]},
+            {"kind": "task", "id": self.slot.pk, "fields": [
+                ["revision", f"{self.slot.revision}:new"], ["title", "批量任务"],
+            ]},
+        ]
+        payload = {"items": items, "position": "editing=schedule", "reason": "补充值班说明", "consultation": True}
+        invalid = self.client.post(endpoint, payload, content_type="application/json")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("当前编辑类型", invalid.json()["errors"][0])
+        self.assertFalse(self.plan.schedule_changes.exists())
+        preview = self.client.post(endpoint, payload | {"items": items[:1]}, content_type="application/json")
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual([row["approval"] for row in preview.json()["rows"]], [True])
+        self.assertFalse(self.plan.schedule_changes.exists())
+        self.assertFalse(self.plan.tasks.exists())
+        token = {"token": preview.json()["token"]}
+        applied = self.client.post(endpoint, token, content_type="application/json")
+        self.assertEqual(applied.status_code, 200, applied.content)
+        self.assertEqual(self.plan.schedule_changes.count(), 1)
+        self.assertEqual(self.client.post(endpoint, token, content_type="application/json").status_code, 200)
+        self.assertEqual(self.plan.schedule_changes.count(), 1)
+        preview = self.client.post(endpoint, {"items": items[1:], "position": "editing=task"}, content_type="application/json")
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual([row["approval"] for row in preview.json()["rows"]], [False])
+        self.assertFalse(self.plan.tasks.exists())
+        applied = self.client.post(endpoint, {"token": preview.json()["token"]}, content_type="application/json")
+        self.assertEqual(applied.status_code, 200, applied.content)
+        self.assertEqual(self.plan.tasks.get().status, "draft")
+
+    def test_plan_batch_stale_confirmation_saves_neither_slot_nor_day(self):
+        self.ready()
+        self.client.force_login(self.admin)
+        endpoint = reverse("training:plan_cells_batch", args=[self.plan.pk])
+        items = [
+            {"kind": "slot", "id": self.slot.pk, "fields": [
+                ["object_id", str(self.slot.pk)], ["revision", str(self.slot.revision)],
+                ["domain_choice", str(self.linux.pk)], ["coaches", str(self.coach.pk)],
+            ]},
+            {"kind": "day", "id": self.day.pk, "fields": [
+                ["object_id", str(self.day.pk)], ["revision", str(self.day.revision)], ["duty_all", "on"],
+                ["note", "批量备注"],
+            ]},
+        ]
+        preview = self.client.post(endpoint, {"items": items, "position": "editing=schedule"}, content_type="application/json")
+        self.assertEqual(preview.status_code, 200, preview.content)
+        TrainingScheduleDay.objects.filter(pk=self.day.pk).update(revision=self.day.revision + 1, note="其他人已编辑")
+        response = self.client.post(endpoint, {"token": preview.json()["token"]}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("记录已被更新", response.json()["errors"][0])
+        self.assertIn(self.collaborator, self.slot.coaches.all())
+        self.day.refresh_from_db()
+        self.assertEqual(self.day.note, "其他人已编辑")
+
     def test_all_assigned_coaches_can_fill_slot_tasks(self):
         self.ready()
         self.assertTrue(service.can_fill(self.collaborator, self.slot, create=True))
@@ -681,6 +858,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         url = reverse("training:schedule_edit", args=[self.plan.pk])
         response = self.client.get(url, {"days": [self.day.pk], "day_only": "1"}, HTTP_HX_REQUEST="true")
         self.assertContains(response, "编辑全天排班")
+        self.assertContains(response, f"<strong>{self.plan.implementation_audience}</strong> · {self.plan.compact_title_tail}")
         self.assertNotContains(response, "<html")
         response = self.client.post(
             url,
@@ -817,11 +995,11 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         url = reverse("training:plan_detail", args=[self.plan.pk])
         day = self.client.get(url)
         detail = self.client.get(url, {"tab": "details"})
-        self.assertEqual(len(day.context["table"].data), 2)
+        self.assertEqual(len(day.context["days"]), 2)
         self.assertEqual(len(detail.context["table"].data), 8)
         self.assertContains(detail, "明细视图")
-        self.assertContains(day, "data-week-toggle")
-        self.assertContains(day, 'id="task-dialog"')
+        self.assertContains(day, 'data-toggle-plan-week')
+        self.assertNotContains(day, 'id="task-dialog"')
 
     def test_entries_both_views_paginate_by_dates_and_filter_slots(self):
         from datetime import timedelta
@@ -833,11 +1011,14 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         self.client.force_login(self.admin)
         url = reverse("training:plan_detail", args=[plan.pk])
         first = self.client.get(url, {"tab": "details"})
+        complete = self.client.get(url)
+        self.assertEqual(len(complete.context["days"]), 36)
+        self.assertEqual(len(complete.context["months"]), 2)
         self.assertEqual(len(first.context["table"].data), 124)
         second = self.client.get(url, {"tab": "details", "page": "2", "sort": "-date"})
         self.assertEqual(len(second.context["table"].data), 20)
-        filtered = self.client.get(url, {"period": "morning", "date_from": plan.end_date.isoformat()})
-        self.assertEqual(len(filtered.context["table"].data), 1)
+        filtered = self.client.get(url, {"week": plan.end_date, "period": "morning", "date_from": plan.end_date})
+        self.assertEqual(len(filtered.context["days"]), 1)
         self.assertContains(filtered, "不符合筛选")
         invalid = self.client.get(url, {"domain": "invalid", "tab": "details"})
         self.assertEqual(len(invalid.context["table"].data), 0)
@@ -957,6 +1138,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         self.client.force_login(self.coach)
         response = self.client.get(url)
         self.assertContains(response, "编辑全天任务")
+        self.assertContains(response, f"<strong>{self.plan.implementation_audience}</strong> · {self.plan.compact_title_tail}")
         self.assertContains(response, 'name="targets"', count=3)
         self.assertNotContains(response, 'name="consultation_confirmed"')
         data = {
@@ -1020,14 +1202,14 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         slots["evening"].coaches_all = True
         slots["evening"].save()
         slots["evening"].coaches.set([self.coach, self.collaborator])
-        self.assertContains(self.client.get(plan_url), "编辑全天任务")
+        self.assertNotContains(self.client.get(plan_url), "编辑全天任务")
         response = self.client.get(url)
         self.assertContains(response, 'name="targets"', count=3)
         self.client.force_login(self.coach)
         self.assertNotContains(self.client.get(plan_url), "编辑全天任务")
         self.assertEqual(self.client.get(url).status_code, 403)
         self.client.force_login(self.collaborator)
-        self.assertContains(self.client.get(plan_url), "编辑全天任务")
+        self.assertNotContains(self.client.get(plan_url), "编辑全天任务")
         response = self.client.get(url)
         self.assertContains(response, 'name="targets"', count=3)
         self.assertEqual(self.client.post(url, {
@@ -1084,8 +1266,8 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
             )
         self.client.force_login(self.coach)
         url = reverse("training:plan_detail", args=[self.plan.pk])
-        response = self.client.get(url)
-        self.assertContains(response, 'hx-target="#task-editor"')
+        response = self.client.get(url, {"editing": 1})
+        self.assertContains(response, f'hx-target="#plan-cell-slot-{self.slot.pk}"')
         self.assertContains(response, "唯一任务")
         self.assertNotContains(response, reverse("training:slot_task_create", args=[self.slot.pk]))
         editor = self.client.get(reverse("training:task_edit", args=[task.pk]), HTTP_HX_REQUEST="true", HTTP_HX_TARGET="task-editor")

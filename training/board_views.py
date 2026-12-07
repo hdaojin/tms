@@ -22,7 +22,7 @@ from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending, tra
 from .models import TaskExecution, TrainingLog, TrainingPlan, TrainingPlanStaff, TrainingProgress, TrainingScheduleSlot, TrainingTask
 from .process import is_personal_training_day, personal_tasks_for
 from .scheduling import visible_plans
-from .selectors import visible_task_executions_for, visible_training_tasks_for
+from .selectors import plan_priority_order, visible_task_executions_for, visible_training_tasks_for
 from .training_return import with_training_return
 
 
@@ -41,7 +41,7 @@ def active_executions():
 
 
 def task_cards(queryset):
-    return queryset.select_related("schedule_slot", "training_plan").prefetch_related(
+    return queryset.select_related("schedule_slot", "training_plan__training_cycle__skill_project").prefetch_related(
         "domain_links__technical_domain",
         "skill_links", "attachments",
     ).order_by("planned_date", "schedule_slot__starts_at", "order", "pk")
@@ -121,7 +121,9 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
                 Q(pk__in=related_plans.values("pk")) | Q(pk__in=own_plans.values("pk"))
                 | Q(pk__in=personal_plan_ids) | Q(pk__in=[plan.pk for plan in eligible_plans])
             )
-        related_plans = list(related_plans.order_by("-start_date", "pk"))
+        related_plans = list(related_plans.select_related("training_cycle__skill_project").order_by(
+            plan_priority_order(day), "-start_date", "pk",
+        ))
         requested_plan = self.request.GET.get("plan")
         plan_choices = [
             plan for plan in related_plans if show_history or plan.end_date >= today

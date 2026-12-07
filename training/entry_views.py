@@ -34,6 +34,9 @@ def return_url(plan, query=""):
         "sort",
         "page",
         "weekday",
+        "week",
+        "day",
+        "editing",
     }
     params = QueryDict(query or "")
     clean = QueryDict(mutable=True)
@@ -357,6 +360,7 @@ def clear_plan(request, pk, action):
     if action not in labels:
         raise Http404
     form = WithdrawForm(request.POST if request.method == "POST" else None)
+    query = request.POST.get("return_query", request.GET.get("return_query", ""))
     preview, token, error = None, "", ""
     try:
         preview = plan_clear.state(plan, request.user, action)
@@ -366,15 +370,16 @@ def clear_plan(request, pk, action):
                 raise PermissionDenied
             plan_clear.execute(plan, request.user, action, data["reason"], data["digest"])
             messages.success(request, f"{labels[action]}已完成。")
-            return redirect("training:plan_detail", pk=plan.pk)
+            return redirect(return_url(plan, data.get("return_query", "")))
         if request.method == "POST" and form.is_valid():
             token = signing.dumps({"user": request.user.pk, "plan": plan.pk, "action": action,
-                                   "reason": form.cleaned_data["reason"], "digest": preview["digest"]},
+                                   "reason": form.cleaned_data["reason"], "digest": preview["digest"], "return_query": query},
                                   salt="training.plan_clear", compress=True)
     except (ValidationError, signing.BadSignature) as exc:
         error = "；".join(exc.messages) if isinstance(exc, ValidationError) else "预览已过期或被修改，请重新预览。"
     return render(request, "training/plan_clear.html", {"plan": plan, "action_label": labels[action],
-                  "action": action, "preview": preview, "form": form, "token": token, "error": error})
+                  "action": action, "preview": preview, "form": form, "token": token, "error": error,
+                  "return_query": query, "return_url": return_url(plan, query)})
 
 
 @require_http_methods(["GET", "POST"])

@@ -1,5 +1,7 @@
 from datetime import date
 
+from django.contrib.auth.models import Permission
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
@@ -30,7 +32,6 @@ class TrainingPlanDefaultCycleTests(TrainingFixtureMixin, TestCase):
     def plan_data(self, **overrides):
         return {
             "training_cycle": self.other_cycle.pk,
-            "title": "训练计划",
             "start_date": "2026-01-02",
             "end_date": "2026-01-03",
             "objective": "训练目标",
@@ -57,13 +58,44 @@ class TrainingPlanDefaultCycleTests(TrainingFixtureMixin, TestCase):
         self.set_current_cycle()
         response = self.client.post(self.create_url, self.plan_data())
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(TrainingPlan.objects.get(title="训练计划").training_cycle, self.other_cycle)
+        self.assertEqual(TrainingPlan.objects.get().training_cycle, self.other_cycle)
 
     def test_invalid_submission_preserves_selected_cycle(self):
         self.set_current_cycle()
-        response = self.client.post(self.create_url, self.plan_data(title=""))
+        response = self.client.post(self.create_url, self.plan_data(objective=""))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(str(response.context["form"]["training_cycle"].value()), str(self.other_cycle.pk))
+
+    def test_superuser_can_replace_and_clear_global_priority(self):
+        self.assertContains(self.client.get(self.create_url), "设为优先计划")
+        self.assertEqual(self.client.post(self.create_url, self.plan_data(is_priority="on")).status_code, 302)
+        first = TrainingPlan.objects.get(is_priority=True)
+        data = self.plan_data(implementation_audience="备赛选手", is_priority="on")
+        response = self.client.post(self.create_url, data, follow=True)
+        second = TrainingPlan.objects.get(is_priority=True)
+        self.assertNotEqual(first.pk, second.pk)
+        self.assertContains(response, "已将优先计划从")
+        self.assertTrue(first.change_records.filter(action="取消优先计划").exists())
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            TrainingPlan.objects.filter(pk=first.pk).update(is_priority=True)
+        edit_url = reverse("training:plan_edit", args=[second.pk])
+        self.assertContains(self.client.get(edit_url), 'name="initial-is_priority" value="True"')
+        response = self.client.post(edit_url, self.plan_data(**{"initial-is_priority": "True"}))
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(TrainingPlan.objects.filter(is_priority=True).exists())
+
+    def test_regular_plan_editor_cannot_change_global_priority(self):
+        self.client.post(self.create_url, self.plan_data(is_priority="on"))
+        priority = TrainingPlan.objects.get(is_priority=True)
+        editor = User.objects.create_user("ordinary-plan-editor")
+        editor.user_permissions.add(*Permission.objects.filter(content_type__app_label="training", codename__in=(
+            "add_trainingplan", "change_trainingplan",
+        )))
+        self.client.force_login(editor)
+        self.assertNotContains(self.client.get(self.create_url), "设为优先计划")
+        response = self.client.post(self.create_url, self.plan_data(schedulers=[], is_priority="on"))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(TrainingPlan.objects.get(is_priority=True), priority)
 
     def test_edit_preserves_existing_cycle(self):
         self.set_current_cycle()

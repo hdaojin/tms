@@ -1,0 +1,14 @@
+<div id="plan-week-actions"
+     hx-get="{% url 'training:plan_detail' plan.pk %}?{{ week_position }}&amp;fragment=week-actions"
+     hx-trigger="planCellSaved from:body" hx-swap="outerHTML">
+  {% for action in plan_actions %}
+    {% if action.reason %}
+      <details class="px-3 py-1.5 text-sm text-base-content/70">
+        <summary class="cursor-pointer">{{ action.label }}</summary>
+        <p class="mt-1 max-h-32 overflow-auto text-xs">{{ action.reason }}</p>
+      </details>
+    {% else %}
+      <a class="btn btn-ghost btn-sm w-full justify-start" href="{{ action.url }}"{% if action.tooltip %} aria-label="{{ action.label }}。{{ action.tooltip }}"{% endif %}>{{ action.label }}</a>
+    {% endif %}
+  {% endfor %}
+</div>

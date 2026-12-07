@@ -2,7 +2,10 @@
 {% block content %}
 <section class="card border border-base-300 bg-base-100 shadow-sm">
   <div class="card-body">
-    <h2 class="card-title">{{ title }} · {{ plan.title }}</h2>
+    <header>
+      <h2 class="card-title">{{ title }}</h2>
+      {% include 'training/plan_operation_context.html' with plan=plan full=True only %}
+    </header>
     {% if error %}<p class="alert alert-error">{{ error }}</p><a class="link" href="{{ request.get_full_path }}">重新预览</a>{% endif %}
     {% if result %}
       <p>本次可发布 {{ result.target_ids|length }} {% if schedule %}天排班{% else %}项任务{% endif %}。</p>

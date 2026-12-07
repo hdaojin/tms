@@ -1,0 +1,5 @@
+{% with url=edit|add:'?position=' %}
+<a class="btn btn-ghost btn-xs" href="{{ url }}{{ week_position|urlencode }}"
+   hx-get="{{ url }}{{ week_position|urlencode }}" hx-target="#plan-cell-{% if is_slot %}slot{% else %}day{% endif %}-{{ target_id }}"
+   data-cell-link>{{ caption }}</a>
+{% endwith %}

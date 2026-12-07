@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 from core.uploads import SCORING_WORKBOOK_UPLOAD_SPEC
 from core.utils.forms import StyledFormMixin
 from . import scheduling
-from .plan_workbooks import build_plan_workbook, confirm_import, import_rosters, preview_import, ROUNDTRIP_NOTICE
+from .plan_workbooks import build_plan_workbook, confirm_import, import_rosters, plan_workbook_filename, preview_import, ROUNDTRIP_NOTICE
 from .schedule_views import get_plan, render, _success
 
 
@@ -32,7 +32,7 @@ def import_template(request, pk):
         build_plan_workbook(plan, request.user, import_template=True),
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
-    response["Content-Disposition"] = content_disposition_header(True, f"{plan.title}-导入模板.xlsx")
+    response["Content-Disposition"] = content_disposition_header(True, plan_workbook_filename(plan, import_template=True))
     return response
 
 

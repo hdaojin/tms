@@ -94,7 +94,7 @@ def plan_log_exemptions(request, pk):
     context = {
         "title": title, "plan": plan,
         "breadcrumbs": build_breadcrumbs(request, title, parents=[
-            breadcrumb_link(plan.title, "training:plan_detail", args=[pk]),
+            breadcrumb_link(plan.compact_title, "training:plan_detail", args=[pk]),
         ]),
     }
     is_preview = request.method == "POST" and "token" not in request.POST

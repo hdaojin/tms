@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
@@ -286,13 +286,14 @@ def period_configs():
 
 def plan_snapshot(plan):
     return {
-        "标题": plan.title,
+        "标题": plan.full_title,
         "状态": plan.status,
         "周期": plan.training_cycle_id,
         "开始日期": plan.start_date.isoformat(),
         "结束日期": plan.end_date.isoformat(),
         "训练目标": plan.objective,
         "实施对象": plan.implementation_audience,
+        "优先计划": plan.is_priority,
         "计划已发布": bool(plan.published_at),
         "时段时间": {name: getattr(plan, name).isoformat() if getattr(plan, name) else None for name in TrainingPlan.TIME_FIELDS},
         "原始文件": plan.source_file.name if plan.source_file else "",
@@ -393,6 +394,7 @@ def save_plan_definition(form, user):
         previous = TrainingPlan.objects.select_for_update().get(pk=form.instance.pk)
         if not plan_manager(user, previous):
             raise PermissionDenied
+        form.instance.is_priority = previous.is_priority
         if previous.published_at != form.instance.published_at:
             raise ValidationError("计划发布状态已经变化，请刷新后重新提交。")
         form.clean()
@@ -406,6 +408,23 @@ def save_plan_definition(form, user):
             raise PermissionDenied
         form.instance.created_by = user
     plan = form.save()
+    if "is_priority" in form.changed_data:
+        if not privileged(user):
+            raise PermissionDenied
+        desired = form.cleaned_data["is_priority"]
+        if desired != plan.is_priority:
+            if desired:
+                old_priority = TrainingPlan.objects.select_for_update().filter(is_priority=True).first()
+                if old_priority is not None:
+                    old_priority.is_priority = False
+                    old_priority.save(update_fields=["is_priority", "updated_at"])
+                    audit(old_priority, user, "取消优先计划", before={"优先计划": True}, after={"优先计划": False})
+                    form.replaced_priority_title = old_priority.full_title
+            plan.is_priority = desired
+            try:
+                plan.save(update_fields=["is_priority", "updated_at"])
+            except IntegrityError as exc:
+                raise ValidationError("优先计划已被其他管理员修改，请重新提交。") from exc
     if previous is None:
         initialize_schedule(plan)
     elif structure_changed:

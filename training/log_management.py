@@ -19,7 +19,7 @@ from core.utils.forms import StyledFormMixin
 
 from .models import TrainingCycleMember, TrainingLog, TrainingPlan
 from .selectors import (
-    log_plan_choices, log_plan_is_ongoing, training_log_list_plans_for,
+    log_plan_choices, log_plan_is_ongoing, plan_priority_order, training_log_list_plans_for,
     training_logs_deletable_by, training_logs_visible_to,
 )
 from .training_return import log_filter_query
@@ -42,7 +42,8 @@ class LogFilterForm(StyledFormMixin, forms.Form):
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
         today = timezone.localdate()
-        self.plans = {str(plan.pk): plan for plan in training_log_list_plans_for(user, today).order_by("-start_date", "-pk")}
+        plans = training_log_list_plans_for(user, today).order_by(plan_priority_order(today), "-start_date", "-pk")
+        self.plans = {str(plan.pk): plan for plan in plans}
         self.default_plan = next((plan for plan in self.plans.values() if log_plan_is_ongoing(plan, today)), None)
         self.fields["plan"].choices = [
             ("", "自动选择进行中的计划"), *log_plan_choices(self.plans.values(), today), ("all", "全部日志"),

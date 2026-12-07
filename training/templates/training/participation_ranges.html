@@ -4,7 +4,7 @@
   <div class="space-y-4">
     <section class="card border border-base-300 bg-base-100 shadow-sm">
       <div class="card-body">
-        <h2 class="card-title">{{ plan.title }}</h2>
+        <h2 class="card-title">{{ plan.compact_title }}</h2>
         {% for error in errors %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endfor %}
         {% if not token %}
           <form method="post" class="space-y-4" data-participation-roster>

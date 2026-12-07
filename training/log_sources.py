@@ -101,7 +101,7 @@ def collect_sources(user, cycle, day):
         Prefetch("progress_records", TrainingProgress.objects.filter(training_date=day).prefetch_related("attachments"), to_attr="daily_records"),
     ).order_by("pk")
     tasks = (
-        tasks.select_related("training_plan", "schedule_slot")
+        tasks.select_related("training_plan__training_cycle__skill_project", "schedule_slot")
         .prefetch_related(
             "schedule_slot__domains",
             "schedule_slot__coaches",
@@ -127,7 +127,7 @@ def collect_sources(user, cycle, day):
         entry = {
             "id": task.pk,
             "title": task.title,
-            "plan": task.training_plan.title,
+            "plan": task.training_plan.compact_title,
             "plan_id": task.training_plan_id,
             "period": slot.get_period_display(),
             "domains": domains if slot.period != "early" else [],

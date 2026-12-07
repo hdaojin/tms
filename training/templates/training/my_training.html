@@ -12,17 +12,17 @@
             <details class="w-fit max-w-full">
               <summary class="btn btn-sm h-auto min-h-8 max-w-full justify-start py-1 text-left whitespace-normal">
                 <span class="sr-only">切换训练计划，当前为</span>
-                <span class="min-w-0 wrap-anywhere">{{ selected_plan.title }}</span>
+                <span class="min-w-0 wrap-anywhere">{{ selected_plan.compact_title }}</span>
                 <span class="icon-[tabler--chevron-down] shrink-0" aria-hidden="true"></span>
               </summary>
               <ul aria-label="训练计划" class="mt-1 space-y-1 rounded-box border border-base-300 p-1">
                 {% for plan in plan_choices %}
-                  <li><a class="btn btn-ghost btn-sm h-auto min-h-8 w-full justify-start py-1 text-left whitespace-normal" href="?{{ plan_query }}&amp;plan={{ plan.pk }}"{% if plan == selected_plan %} aria-current="true"{% endif %}><span class="min-w-0 wrap-anywhere">{{ plan.title }}</span></a></li>
+                  <li><a class="btn btn-ghost btn-sm h-auto min-h-8 w-full justify-start py-1 text-left whitespace-normal" href="?{{ plan_query }}&amp;plan={{ plan.pk }}"{% if plan == selected_plan %} aria-current="true"{% endif %}><span class="min-w-0 wrap-anywhere">{{ plan.compact_title }}</span></a></li>
                 {% endfor %}
               </ul>
             </details>
           {% elif selected_plan %}
-            <p class="min-w-0 self-center wrap-anywhere font-semibold">{{ selected_plan.title }}</p>
+            <p class="min-w-0 self-center wrap-anywhere font-semibold">{{ selected_plan.compact_title }}</p>
           {% endif %}
           {% if has_history %}
             <a class="btn btn-ghost btn-sm" href="?{{ history_query }}">{% if show_history %}收起历史计划{% else %}显示历史计划{% endif %}</a>

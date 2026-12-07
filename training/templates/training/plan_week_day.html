@@ -1,0 +1,16 @@
+<div class="group">
+  <div class="space-y-1.5 {% if not batch_editing %}group-has-[[data-cell-form]]:hidden{% endif %}">
+    <p class="text-lg font-bold lg:text-sm">
+      {{ day.date|date:'n月j日' }} <span class="font-medium text-base-content/70">{{ day.date|date:'l' }}</span>
+      {% if day.date == today %}<span class="ml-1 text-xs font-semibold text-primary">今天</span>{% endif %}
+    </p>
+    <p class="wrap-anywhere text-xs font-normal text-base-content/75">值班 {{ day.duty_label }}</p>
+    {% if day.visible_note %}<p class="whitespace-pre-wrap wrap-anywhere text-xs font-normal text-base-content/75">{{ day.visible_note }}</p>{% endif %}
+    {% if may_schedule_week and not batch_editing %}
+      {% url 'training:plan_cell_edit' plan.pk 'day' day.pk as edit %}
+      {% include "training/partials/plan_cell_link.html" with edit=edit caption="编辑值班与备注" target_id=day.pk %}
+    {% endif %}
+  </div>
+  <div id="plan-cell-day-{{ day.pk }}" data-cell-editor>{% if day.batch_day %}{% include "training/plan_batch_cell.html" with cell=day.batch_day %}{% endif %}</div>
+</div>
+

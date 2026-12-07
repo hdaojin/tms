@@ -88,7 +88,7 @@ def participation_ranges(request, pk):
     context = {
         "title": title, "plan": plan,
         "breadcrumbs": build_breadcrumbs(request, title, parents=[
-            breadcrumb_link(plan.title, "training:plan_detail", args=[pk]),
+            breadcrumb_link(plan.compact_title, "training:plan_detail", args=[pk]),
             breadcrumb_link("计划人员管理", "training:plan_members", args=[pk]),
         ]),
     }

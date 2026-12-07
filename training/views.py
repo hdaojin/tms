@@ -29,7 +29,7 @@ from .log_management import (
     preview_log_deletion, confirm_log_deletion, delete_training_logs, log_list_return_url,
 )
 
-from core.utils.breadcrumbs import breadcrumb_link
+from core.utils.breadcrumbs import breadcrumb_link, build_breadcrumbs
 from core.utils.mixins import TitleMixin
 from accounts.services.users import get_user_display_name
 from core.file_preview import (
@@ -50,6 +50,7 @@ from .models import TrainingCycle, TrainingCycleMember, TrainingLog, TrainingPla
 from .selectors import (
     log_plan_choices,
     log_plan_is_ongoing,
+    plan_priority_order,
     manageable_training_tasks_for,
     training_logs_changeable_by,
     training_logs_deletable_by,
@@ -437,7 +438,7 @@ class TrainingPlanListView(FilterableListMixin, ListPageMixin, TitleMixin, Permi
     create_label = "新增训练计划"
     table_pagination = {"per_page": 25}
     list_filter_status_param = "status"
-    search_fields = ("title", "training_cycle__code", "training_cycle__name")
+    search_fields = ("implementation_audience", "training_cycle__skill_project__name", "training_cycle__code", "training_cycle__name", "title")
     scope_filter = ListFilterSpec(
         "scope", "范围", "select", choices=(("all", "全部可见"),), empty_label="我的计划",
     )
@@ -447,7 +448,7 @@ class TrainingPlanListView(FilterableListMixin, ListPageMixin, TitleMixin, Permi
         empty_label="默认状态",
     )
     list_filter_specs = (
-        ListFilterSpec("q", "搜索训练计划", "search", placeholder="搜索计划标题或周期代码、名称"),
+        ListFilterSpec("q", "搜索训练计划", "search", placeholder="搜索实施对象、技能项目、周期或旧标题"),
         scope_filter,
         status_filter,
     )
@@ -457,6 +458,7 @@ class TrainingPlanListView(FilterableListMixin, ListPageMixin, TitleMixin, Permi
         queryset = visible_plans(self.request.user).select_related("training_cycle", "screen_listing")
         if not self.get_filter_value(self.scope_filter):
             queryset = my_plans(queryset, self.request.user)
+        queryset = queryset.order_by(plan_priority_order(timezone.localdate()), *TrainingPlan._meta.ordering)
         if self.request.user.is_active and self.request.user.is_superuser:
             return queryset.annotate(can_edit=Value(True, output_field=BooleanField()))
         # 与 plan_manager 的创建人／排班人员范围一致，避免逐行查询。
@@ -492,8 +494,13 @@ class TrainingPlanDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
     model = TrainingPlan
     template_name = "training/plan_detail.html"
     context_object_name = "plan"
-    title = "{title}"
+    title = "{full_title}"
     permission_required = "training.view_trainingplan"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["breadcrumbs"] = build_breadcrumbs(self.request, self.object.compact_title, self.get_breadcrumb_parents())
+        return context
 
     def get_breadcrumb_parents(self):
         if not self.request.user.has_perm("training.view_trainingplan"):
@@ -512,7 +519,8 @@ class TrainingPlanCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
     def get_form_kwargs(self):
         from .scheduling import privileged
 
-        return {**super().get_form_kwargs(), "can_manage_board": privileged(self.request.user)}
+        is_admin = privileged(self.request.user)
+        return {**super().get_form_kwargs(), "can_manage_board": is_admin, "can_manage_priority": is_admin}
 
     def get_initial(self):
         initial = super().get_initial()
@@ -538,7 +546,10 @@ class TrainingPlanCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
         except ValidationError as exc:
             form.add_error(None, exc)
             return self.form_invalid(form)
-        messages.success(self.request, "计划已保存。")
+        if form.replaced_priority_title:
+            messages.success(self.request, f"已将优先计划从「{form.replaced_priority_title}」切换为「{self.object.full_title}」。")
+        else:
+            messages.success(self.request, "计划已保存。")
         return redirect(self.get_success_url())
 
     def get_success_url(self):
@@ -578,7 +589,7 @@ class TrainingTaskListView(ListPageMixin, TitleMixin, PermissionRequiredMixin, S
                 schedule_slot__kind__in=ACTIVE_KINDS,
             ).exclude(status="cancelled"))
         ).select_related(
-            "training_plan", "training_plan__training_cycle"
+            "training_plan__training_cycle__skill_project"
         )
 
 
@@ -659,7 +670,7 @@ class TrainingTaskDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
             return [origin]
         if not self.request.user.has_perm("training.view_trainingtask"):
             return []
-        return [breadcrumb_link("训练计划", "training:plan_list"), breadcrumb_link(self.object.training_plan.title, "training:plan_detail", args=[self.object.training_plan_id])]
+        return [breadcrumb_link("训练计划", "training:plan_list"), breadcrumb_link(self.object.training_plan.compact_title, "training:plan_detail", args=[self.object.training_plan_id])]
 
     def get_queryset(self):
         return visible_training_tasks_for(self.request.user).prefetch_related(
@@ -731,7 +742,9 @@ class TrainingLogMonthlyStatView(FilterableListMixin, TitleMixin, PermissionRequ
 
     @cached_property
     def plans(self):
-        return training_log_statistics_plans_for(self.request.user).order_by("-start_date", "-pk")
+        return training_log_statistics_plans_for(self.request.user).order_by(
+            plan_priority_order(timezone.localdate()), "-start_date", "-pk",
+        )
 
     def get_list_filter_specs(self):
         today = timezone.localdate()

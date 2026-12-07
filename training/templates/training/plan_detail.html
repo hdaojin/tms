@@ -1,8 +1,14 @@
 {% extends "common/table_page.html" %}
 {% load static %}
 {% block list_filters %}
+{% if week_back_url %}<a class="btn btn-ghost btn-sm" href="{{ week_back_url }}"><span class="icon-[tabler--arrow-left] size-4" aria-hidden="true"></span>返回训练计划</a>{% endif %}
+{% if not plan_section or plan_section == 'info' %}
 <section class="card border border-base-300 bg-base-100 shadow-sm mb-4"><div class="card-body">
-  <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="card-title">{{ plan.title }}</h2><div class="flex flex-wrap gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+  <div class="min-w-0 wrap-anywhere">
+    <h2 class="card-title">{{ plan.full_title }}</h2>
+  </div>
+  <div class="flex flex-wrap gap-2">
     {% if can_manage %}<a class="btn btn-outline btn-sm" href="{% url 'training:plan_edit' plan.pk %}">编辑计划</a>{% endif %}
     {% if can_manage and not plan.published_at %}
       {% if publish_plan_reason %}
@@ -27,7 +33,7 @@
     {% endif %}
   </div></div>
   <p>{{ plan.start_date|date:'Y-m-d' }} 至 {{ plan.end_date|date:'Y-m-d' }} · {{ plan.display_status }} · {% if plan.published_at %}计划已发布{% else %}计划未发布{% endif %} · 已发布排班 {{ published_schedule_days }}/{{ schedule_day_count }} 天 · 训练大屏 · {{ plan.board_status }}</p>
-  <p>实施对象 · {{ plan.implementation_audience }}</p>
+  {% if plan.is_priority %}<p>已设为优先计划</p>{% endif %}
   <p class="whitespace-pre-line">{{ plan.objective }}</p>
   {% if can_see_management %}
   <dl class="flex flex-wrap gap-x-6 gap-y-1">
@@ -42,7 +48,8 @@
   </dl>
   {% endif %}
 </div></section>
-{% if can_see_management %}
+{% endif %}
+{% if can_see_management and not plan_section or can_see_management and plan_section == 'people' %}
 <section id="plan-members" class="card border border-base-300 bg-base-100 shadow-sm mb-4"><div class="card-body">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <h2 class="card-title">参与人员</h2>
@@ -65,11 +72,12 @@
   </dl>
 </div></section>
 {% endif %}
-<nav class="tabs tabs-border mb-4" aria-label="计划视图"><a class="tab{% if not task_tab %} tab-active{% endif %}"{% if not task_tab %} aria-current="page"{% endif %} href="{% querystring tab='schedule' page=None %}">日视图</a><a class="tab{% if task_tab %} tab-active{% endif %}"{% if task_tab %} aria-current="page"{% endif %} href="{% querystring tab='details' page=None %}">明细视图</a></nav>
+{% if not plan_section %}
+<nav class="tabs tabs-border mb-4" aria-label="计划视图"><a class="tab" href="{% querystring tab=None page=None %}">训练计划表</a><a class="tab{% if task_tab %} tab-active{% endif %}"{% if task_tab %} aria-current="page"{% endif %} href="{% querystring tab='details' page=None %}">明细视图</a></nav>
 {% include 'components/list_filter_toolbar.html' %}
-{% include "training/partials/plan_actions.html" %}
+{% include "training/partials/plan_actions.html" %}{% endif %}
 <dialog id="schedule-dialog" aria-label="编辑排班" class="modal items-stretch justify-end"><div class="modal-box h-full max-h-full w-full max-w-3xl rounded-none ml-auto"><form method="dialog"><button class="btn btn-circle btn-ghost btn-sm absolute right-2 top-2" aria-label="关闭">×</button></form><div id="schedule-editor"></div></div><form method="dialog" class="modal-backdrop"><button>关闭</button></form></dialog>
 <dialog id="task-dialog" aria-label="填写训练任务" class="modal"><div class="modal-box w-11/12 max-w-5xl"><form method="dialog"><button class="btn btn-circle btn-ghost btn-sm absolute right-2 top-2" aria-label="关闭">×</button></form><div id="task-editor"></div></div><form method="dialog" class="modal-backdrop"><button>关闭</button></form></dialog>
 {% endblock %}
 {% block list_results %}{% include "training/schedule_results.html" %}{% endblock %}
-{% block extra_js %}<script src="{% static 'js/training-checklist-editor.js' %}" defer></script><script src="{% static 'js/list-bulk-actions.js' %}" defer></script><script src="{% static 'meetings/recipients.js' %}" defer></script><script src="{% static 'js/training-schedule.js' %}" defer></script><script src="{% static 'js/training-entries.js' %}" defer></script>{% endblock %}
+{% block extra_js %}<script src="{% static 'js/training-checklist-editor.js' %}" defer></script><script src="{% static 'js/list-bulk-actions.js' %}" defer></script><script src="{% static 'meetings/recipients.js' %}" defer></script><script src="{% static 'js/training-schedule.js' %}" defer></script><script src="{% static 'js/training-domain-coaches.js' %}" defer></script><script src="{% static 'js/training-entries.js' %}" defer></script>{% endblock %}

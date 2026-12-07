@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from calendar import monthrange
 from pathlib import Path
 
 from django.conf import settings
@@ -349,8 +350,9 @@ class TrainingPlan(models.Model):
     training_cycle = models.ForeignKey(
         TrainingCycle, verbose_name="训练周期", on_delete=models.PROTECT, related_name="plans"
     )
-    title = models.CharField("计划标题", max_length=180)
+    title = models.CharField("计划标题", max_length=180, blank=True)  # 历史手填标题，保留供搜索。
     implementation_audience = models.CharField("实施对象", max_length=150, default="精英班")
+    is_priority = models.BooleanField("优先计划", default=False)
     start_date = models.DateField("开始日期")
     end_date = models.DateField("结束日期")
     objective = models.TextField("训练目标")
@@ -387,6 +389,7 @@ class TrainingPlan(models.Model):
         verbose_name = verbose_name_plural = "训练计划"
         ordering = ["-start_date", "title"]
         constraints = [models.CheckConstraint(condition=Q(**{f"{period}_start__isnull": True, f"{period}_end__isnull": True}) | Q(**{f"{period}_start__isnull": False, f"{period}_end__isnull": False, f"{period}_end__gt": models.F(f"{period}_start")}), name=f"training_plan_{period}_positive_time") for period in ("early", "morning", "afternoon", "evening")]
+        constraints.append(models.UniqueConstraint(fields=["is_priority"], condition=Q(is_priority=True), name="training_plan_single_priority"))
         permissions = [
             ("schedule_trainingplan", "可以编排训练计划"),
             ("approve_trainingplan", "可以审批训练计划调整"),
@@ -432,7 +435,52 @@ class TrainingPlan(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return self.title
+        return self.compact_title
+
+    def _date_title(self, *, compact=False):
+        start, end = self.start_date, self.end_date
+        if not start or not end:
+            return "训练计划"
+        if (
+            compact and start.year == end.year and start.month == end.month
+            and start.day == 1 and end.day == monthrange(end.year, end.month)[1]
+        ):
+            return f"{start.year} 年 {start.month} 月训练计划"
+        first = f"{start.year}年{start.month}月{start.day}日"
+        if start == end:
+            return f"{first}训练计划"
+        last = f"{end.month}月{end.day}日"
+        if start.year != end.year:
+            last = f"{end.year}年{last}"
+        return f"{first}—{last}训练计划"
+
+    @property
+    def compact_date_title(self):
+        return self._date_title(compact=True)
+
+    @property
+    def list_title(self):
+        return " · ".join(filter(None, (self.implementation_audience, self.compact_date_title)))
+
+    @property
+    def compact_title_tail(self):
+        project = self.training_cycle.skill_project.name if self.training_cycle_id else ""
+        return " · ".join(filter(None, (project, self.compact_date_title)))
+
+    @property
+    def compact_title(self):
+        return " · ".join(filter(None, (self.implementation_audience, self.compact_title_tail)))
+
+    @property
+    def full_title_tail(self):
+        if not self.training_cycle_id:
+            return self._date_title()
+        cycle = self.training_cycle
+        return " · ".join((cycle.name, cycle.skill_project.name, self._date_title()))
+
+    @property
+    def full_title(self):
+        return " · ".join(filter(None, (self.implementation_audience, self.full_title_tail)))
 
     @property
     def display_status(self):
@@ -459,6 +507,18 @@ class TrainingPlanDutyOrder(TimestampedModel):
     class Meta:
         verbose_name = verbose_name_plural = "计划值班顺序"
         constraints = [models.UniqueConstraint(fields=("training_plan", "user"), name="training_plan_duty_order_unique")]
+
+
+class TrainingPlanDomainCoach(TimestampedModel):
+    training_plan = models.ForeignKey(TrainingPlan, on_delete=models.CASCADE, related_name="domain_coaches", verbose_name="训练计划")
+    cycle_domain = models.ForeignKey(TrainingCycleSkillTreeVersion, on_delete=models.CASCADE, verbose_name="周期领域")
+    coach = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name="负责教练")
+
+    class Meta:
+        verbose_name = verbose_name_plural = "计划领域负责教练"
+        constraints = [
+            models.UniqueConstraint(fields=["training_plan", "cycle_domain", "coach"], name="uniq_plan_domain_coach"),
+        ]
 
 
 class TrainingScheduleDay(TimestampedModel):
@@ -1254,7 +1314,7 @@ class TrainingBoardPlan(TimestampedModel):
         verbose_name = verbose_name_plural = "训练大屏展示计划"
 
     def __str__(self):
-        return self.training_plan.title
+        return self.training_plan.compact_title
 
 class TrainingLogPrompt(TimestampedModel):
     role = models.CharField("角色", max_length=20, choices=TrainingCycleMember.Role, unique=True)

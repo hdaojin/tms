@@ -1,5 +1,5 @@
 {% extends 'layouts/app.html' %}
-{% block content %}<section class="card border border-base-300 bg-base-100 shadow-sm"><div class="card-body"><h2 class="card-title">批量编排 · {{ plan.title }}</h2>
+{% block content %}<section class="card border border-base-300 bg-base-100 shadow-sm"><div class="card-body"><h2 class="card-title">批量编排 · {{ plan.compact_title }}</h2>
 {% if error %}<p class="alert alert-error">{{ error }}</p>{% endif %}
 {% if preview %}<h3 class="font-semibold">确认固定目标与变更（{{ preview.rows|length }} 项）</h3><p>复制仅包含排班，不复制任务；已有内容不会隐式删除。已发布或过期变更将提交审批。</p>
 {% for row in readable_rows %}<article class="border-b border-base-300 py-3"><h4 class="font-medium">{{ row.label }}</h4><pre class="whitespace-pre-wrap break-words">{{ row.diff }}</pre></article>{% endfor %}

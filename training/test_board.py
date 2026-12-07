@@ -349,6 +349,33 @@ class TrainingBoardTests(ProcessFixture, TestCase):
             self.assertEqual(explicit.context["selected_plan"], self.plan)
             self.assertContains(explicit, task.title)
 
+    def test_priority_orders_public_plans_and_defaults_my_training(self):
+        other = TrainingPlan.objects.create(
+            training_cycle=self.cycle_obj, title="A", start_date=self.plan.start_date,
+            end_date=self.plan.end_date, published_at=timezone.now(), created_by=self.admin,
+        )
+        other.participants.create(user=self.student)
+        other.schedule_days.create(date=self.slot.day.date, schedule_published_at=timezone.now())
+        for plan in (self.plan, other):
+            TrainingBoardPlan.objects.create(training_plan=plan)
+        TrainingPlan.objects.filter(pk=other.pk).update(is_priority=True)
+
+        response = self.client.get(reverse("training:board"))
+        self.assertEqual([plan["id"] for plan in response.context["plans"]], [other.pk, self.plan.pk])
+        TrainingPlan.objects.filter(pk=other.pk).update(is_priority=False)
+        TrainingPlan.objects.filter(pk=self.plan.pk).update(is_priority=True)
+        response = self.client.get(reverse("training:board"))
+        self.assertEqual([plan["id"] for plan in response.context["plans"]], [self.plan.pk, other.pk])
+
+        TrainingPlan.objects.filter(pk=self.plan.pk).update(is_priority=False)
+        TrainingPlan.objects.filter(pk=other.pk).update(is_priority=True)
+        self.client.force_login(self.student)
+        url = reverse("training:my_training")
+        response = self.client.get(url, {"date": self.slot.day.date.isoformat()})
+        self.assertEqual(response.context["selected_plan"], other)
+        response = self.client.get(url, {"plan": self.plan.pk})
+        self.assertEqual(response.context["selected_plan"], self.plan)
+
     def test_public_screen_requires_explicit_listing_and_current_publication(self):
         task = self.task(title="公开任务标题", overview="内部任务正文")
         TrainingTaskAttachment.objects.create(
@@ -392,6 +419,7 @@ class TrainingBoardTests(ProcessFixture, TestCase):
             self.assertIn("no-store", response.headers["Cache-Control"])
             plans = response.context["plans"]
             self.assertEqual([plan["id"] for plan in plans], [other_plan.pk, self.plan.pk])
+            self.assertEqual([plan["title"] for plan in plans], [other_plan.compact_title, self.plan.compact_title])
             self.assertEqual([plan["statistics"]["execution_total"] for plan in plans], [0, 2])
             for plan in plans:
                 self.assertEqual([slot["period"] for slot in plan["slots"]], ["early", "morning", "afternoon", "evening"])
@@ -409,7 +437,7 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertNotContains(self.client.get(url), task.title)
         self.plan.schedule_days.update(schedule_published_at=timezone.now())
         type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=None)
-        self.assertNotContains(self.client.get(url), self.plan.title)
+        self.assertEqual([plan["id"] for plan in self.client.get(url).context["plans"]], [other_plan.pk])
         type(self.plan).objects.filter(pk=self.plan.pk).update(published_at=timezone.now())
         with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 1, 16, tzinfo=utc.utc)):
             self.assertContains(self.client.get(url, {"fragment": "1"}), "2026年1月2日")
@@ -514,7 +542,7 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertContains(response, '<dt class="font-semibold">教练</dt><dd class="mt-1">全体</dd>', html=True)
 
     def board_edit_values(self, **overrides):
-        return {"title": self.plan.title, "objective": self.plan.objective, "schedulers": [self.coach.pk], **overrides}
+        return {"objective": self.plan.objective, "schedulers": [self.coach.pk], **overrides}
 
     def test_create_can_authorize_the_board_before_publication(self):
         self.client.force_login(self.admin)
@@ -523,13 +551,14 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertFalse(form["board_enabled"].value())
         self.assertFalse(form["board_show_task_details"].value())
         response = self.client.post(create, {
-            "training_cycle": self.cycle_obj.pk, "title": "新建预授权计划", "objective": "练习配置",
+            "training_cycle": self.cycle_obj.pk, "objective": "练习配置",
             "start_date": self.plan.start_date.isoformat(), "end_date": self.plan.start_date.isoformat(),
             "morning_start": "09:00", "morning_end": "12:00", "afternoon_start": "14:00", "afternoon_end": "17:00",
             "board_original": form["board_original"].value(), "board_enabled": "on", "board_show_task_details": "on",
         })
         self.assertEqual(response.status_code, 302)
-        plan = TrainingPlan.objects.get(title="新建预授权计划")
+        plan = TrainingPlan.objects.get(objective="练习配置")
+        self.assertEqual(plan.title, "")
         self.assertIsNone(plan.published_at)
         self.assertTrue(plan.screen_listing.show_task_details)
         self.assertContains(self.client.get(response.url), "训练大屏 · 待发布后上屏")
@@ -541,16 +570,16 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         })
 
         board = reverse("training:board")
-        self.assertNotContains(self.client.get(board), plan.title)
+        self.assertNotContains(self.client.get(board), plan.compact_title)
         plan.responsible_coaches.add(self.coach)
         plan.duty_personnel.add(self.coach)
         plan.participants.create(user=self.student)
         self.assertEqual(self.client.post(reverse("training:plan_publish", args=[plan.pk])).status_code, 302)
-        self.assertNotContains(self.client.get(board), plan.title)
+        self.assertNotContains(self.client.get(board), plan.compact_title)
         TrainingScheduleSlot.objects.filter(day__training_plan=plan, is_configured=True).update(kind="rest")
         scheduling.publish_schedule(plan, self.admin)
         self.client.logout()
-        self.assertContains(self.client.get(board), plan.title)
+        self.assertContains(self.client.get(board), plan.compact_title)
 
     def test_board_settings_on_edit_are_restricted_to_superusers(self):
         detail = reverse("training:plan_detail", args=[self.plan.pk])
@@ -588,14 +617,14 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.client.force_login(self.admin)
         edit = reverse("training:plan_edit", args=[self.plan.pk])
         TrainingBoardPlan.objects.create(training_plan=self.plan, show_task_details=True)
-        self.assertEqual(self.client.post(edit, self.board_edit_values(board_original="off", title="仅修改计划标题")).status_code, 302)
+        self.assertEqual(self.client.post(edit, self.board_edit_values(board_original="off", objective="仅修改训练目标")).status_code, 302)
         self.assertTrue(TrainingBoardPlan.objects.get(training_plan=self.plan).show_task_details)
         response = self.client.post(edit, self.board_edit_values(
-            board_original="off", board_enabled="on", title="此修改应回滚",
+            board_original="off", board_enabled="on", objective="此修改应回滚",
         ))
         self.assertContains(response, "训练大屏设置已经变化")
         self.plan.refresh_from_db()
-        self.assertEqual(self.plan.title, "仅修改计划标题")
+        self.assertEqual(self.plan.objective, "仅修改训练目标")
         self.assertTrue(TrainingBoardPlan.objects.get(training_plan=self.plan).show_task_details)
 
     def test_public_board_details_require_separate_authorization(self):

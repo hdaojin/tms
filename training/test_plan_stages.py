@@ -27,7 +27,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.plan.save()
 
     def values(self, **overrides):
-        return {"training_cycle": self.cycle_obj.pk, "title": self.plan.title,
+        return {"training_cycle": self.cycle_obj.pk,
                 "start_date": self.plan.start_date.isoformat(), "end_date": self.plan.end_date.isoformat(),
                 "objective": self.plan.objective, "schedulers": [self.coach.pk],
                 "competitors": [self.student.pk, self.student2.pk],
@@ -53,6 +53,8 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.client.force_login(self.admin)
         response = self.client.get(reverse("training:plan_edit", args=[self.plan.pk]))
         self.assertNotIn("status", response.context["form"].fields)
+        self.assertNotIn("title", response.context["form"].fields)
+        self.assertContains(response, self.plan.full_title)
         self.assertNotIn("responsible_coaches", response.context["form"].fields)
         self.assertNotIn("duty_personnel", response.context["form"].fields)
         self.assertTrue(response.context["form"].fields["morning_start"].disabled)
@@ -65,10 +67,14 @@ class PlanStagesTests(ProcessFixture, TestCase):
     def test_published_plan_ignores_forged_structure_changes(self):
         self.client.force_login(self.admin)
         url = reverse("training:plan_edit", args=[self.plan.pk])
-        response = self.client.post(url, self.values(title="允许编辑", morning_start="09:30", start_date="2026-01-02"))
+        legacy_title = self.plan.title
+        response = self.client.post(url, self.values(
+            title="伪造标题", implementation_audience="备赛选手", morning_start="09:30", start_date="2026-01-02",
+        ))
         self.assertEqual(response.status_code, 302)
         self.plan.refresh_from_db()
-        self.assertEqual(self.plan.title, "允许编辑")
+        self.assertEqual(self.plan.title, legacy_title)
+        self.assertTrue(self.plan.full_title.startswith("备赛选手 · "))
         self.assertEqual(self.plan.morning_start.strftime("%H:%M"), "09:00")
         self.assertEqual(self.plan.start_date.isoformat(), "2026-01-01")
         self.assertFalse(self.plan.schedule_changes.exists())
@@ -168,7 +174,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
         change.confirmation_users.add(self.other)
         self.assertIsNone(change.consultation_confirmed_at)
         self.client.force_login(self.other)
-        response = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
+        response = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]), {"section": "requests"})
         self.assertContains(response, "系统已将旧申请视同完成线下沟通")
         self.assertContains(response, "此前确认")
         review(change, self.other, approve=True, stage="final")
@@ -232,9 +238,8 @@ class PlanStagesTests(ProcessFixture, TestCase):
         self.publish_plan()
         self.client.force_login(self.student)
         response = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
-        table = response.context["table"]
-        row = next(row for row in table.rows if row.record.pk == self.slot.day_id)
-        self.assertEqual(row.get_cell("morning"), "")
+        row = next(day for day in response.context["days"] if day.pk == self.slot.day_id)
+        self.assertFalse(row.week_slots["morning"].content_visible)
         scheduling.save_slot_task(self.slot, self.coach, {"title": "不可见草稿"})
         response = self.client.get(reverse("training:plan_detail", args=[self.plan.pk]))
         self.assertNotContains(response, "不可见草稿")
@@ -325,7 +330,7 @@ class PlanStagesTests(ProcessFixture, TestCase):
             self.assertIsNotNone(change.consultation_confirmed_at)
             self.assertEqual(change.confirmations, [])
             self.client.force_login(self.other)
-            self.assertContains(self.client.get(reverse("training:plan_detail", args=[self.plan.pk])), "申请人已确认线下沟通")
+            self.assertContains(self.client.get(reverse("training:plan_detail", args=[self.plan.pk]), {"section": "requests"}), "申请人已确认线下沟通")
             self.assertEqual(self.client.post(
                 reverse("training:schedule_review", args=[change.pk]), {"decision": "approve", "stage": "final"},
             ).status_code, 302)

@@ -2,7 +2,7 @@
 {% block content %}
 <section class="card border border-base-300 bg-base-100 shadow-sm">
   <div class="card-body">
-    <h2 class="card-title">{{ plan.title }}</h2>
+    <h2 class="card-title">{{ plan.compact_title }}</h2>
     <p>{{ plan.training_cycle }} · {{ plan.start_date|date:"Y-m-d" }} 至 {{ plan.end_date|date:"Y-m-d" }}</p>
     {% if error %}<p class="alert alert-error">{{ error }}</p>{% endif %}
     {% if result %}

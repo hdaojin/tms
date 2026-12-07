@@ -213,7 +213,20 @@ class TrainingCycleTreeVersionsForm(StyledFormMixin, forms.Form):
         return save_cycle_tree_versions(self.cycle, self.cleaned_data["selected_tree_versions"])
 
 
+class TrainingPlanCycleSelect(forms.Select):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        if isinstance(value, forms.models.ModelChoiceIteratorValue):
+            cycle = value.instance
+            option["attrs"].update({"data-cycle-name": cycle.name, "data-skill-project": cycle.skill_project.name})
+        return option
+
+
 class TrainingPlanForm(StyledFormMixin, forms.ModelForm):
+    is_priority = forms.BooleanField(
+        label="设为优先计划", required=False, show_hidden_initial=True,
+        help_text="全站最多一份。勾选后保存会替换原优先计划，计划发布并进入有效日期后优先生效。",
+    )
     board_enabled = forms.BooleanField(
         label="加入训练大屏", required=False,
         help_text="计划和当天排班发布后，免登录大屏可查看计划名称、当天时段与领域、负责教练和值班教练姓名、已发布任务标题及选手任务执行的匿名汇总。撤回计划发布会清除此设置。",
@@ -229,8 +242,9 @@ class TrainingPlanForm(StyledFormMixin, forms.ModelForm):
 
     class Meta:
         model = TrainingPlan
-        fields = ["training_cycle", "title", "implementation_audience", "start_date", "end_date", *TrainingPlan.TIME_FIELDS, "objective", "schedulers", "approvers"]
+        fields = ["training_cycle", "implementation_audience", "start_date", "end_date", *TrainingPlan.TIME_FIELDS, "objective", "schedulers", "approvers"]
         widgets = {
+            "training_cycle": TrainingPlanCycleSelect(attrs={"class": "select w-full"}),
             "start_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "end_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "objective": forms.Textarea(attrs={"rows": 4}),
@@ -238,8 +252,13 @@ class TrainingPlanForm(StyledFormMixin, forms.ModelForm):
             "approvers": PlanStaffSelect(),
         }
 
-    def __init__(self, *args, can_manage_board=False, **kwargs):
+    def __init__(self, *args, can_manage_board=False, can_manage_priority=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.replaced_priority_title = ""
+        if can_manage_priority:
+            self.initial["is_priority"] = self.instance.is_priority
+        else:
+            del self.fields["is_priority"]
         if can_manage_board:
             listing = getattr(self.instance, "screen_listing", None) if self.instance.pk else None
             show_details = bool(listing and listing.show_task_details)
@@ -252,8 +271,9 @@ class TrainingPlanForm(StyledFormMixin, forms.ModelForm):
             for name in ("board_enabled", "board_show_task_details", "board_original"):
                 del self.fields[name]
         self.fields["training_cycle"].empty_label = "请选择训练周期"
+        self.fields["training_cycle"].queryset = self.fields["training_cycle"].queryset.select_related("skill_project")
         self.fields["implementation_audience"].required = False
-        self.fields["implementation_audience"].help_text = "用于训练日志标题。"
+        self.fields["implementation_audience"].help_text = "用于训练计划和训练日志的标题。"
         unknown_periods = set()
         if self.instance.pk:
             from .models import TrainingScheduleSlot

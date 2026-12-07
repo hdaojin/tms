@@ -2,7 +2,7 @@
 {% block content %}<div id="training-process" class="space-y-4">
 <h2 class="text-xl font-bold">{% if personal %}自主添加 · {{ target.title }}{% else %}教练安排 · {{ target.training_task.title }}{% endif %}</h2>
 <p>
-  {% if can_view_plan %}<a class="link" href="{% url 'training:plan_detail' plan.pk %}">{{ plan.title }}</a>{% else %}{{ plan.title }}{% endif %}
+  {% if can_view_plan %}<a class="link" href="{% url 'training:plan_detail' plan.pk %}">{{ plan.compact_title }}</a>{% else %}{{ plan.compact_title }}{% endif %}
   {% if personal %} · 添加人：{{ target.user.display_name }}{% endif %} · {{ target.get_status_display }}
 </p>
 {% if can_edit_personal %}<a class="btn btn-outline btn-sm" href="{% url 'training:personal_edit' target.pk %}">编辑自主任务</a>{% endif %}

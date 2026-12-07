@@ -77,7 +77,7 @@ class BreadcrumbPageTests(TestCase):
         for name, args, labels in [
             ('cycle_list', [], ['训练周期']),
             ('cycle_detail', [cycle.pk], ['训练周期', cycle.name]),
-            ('plan_detail', [plan.pk], ['训练计划', plan.title]),
+            ('plan_detail', [plan.pk], ['训练计划', plan.compact_title]),
             ('plan_create', [], ['训练计划', '新增训练计划']),
         ]:
             with self.subTest(page=name):

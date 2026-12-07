@@ -4,16 +4,21 @@ from django.http import QueryDict
 from django.urls import reverse
 
 FILTER_KEYS = ("q", "date", "date_from", "date_to", "weekday", "period", "domain", "coach", "state", "mine", "tab")
+PLAN_POSITION_KEYS = ("week", "day", "editing")
+
+
+def plan_query(params):
+    result = QueryDict(mutable=True)
+    for key in (*FILTER_KEYS, *PLAN_POSITION_KEYS):
+        if key in params:
+            result.setlist(key, params.getlist(key))
+    return result
 
 
 def filters_for(request):
     source = request.POST if getattr(request, "method", "GET") == "POST" else request.GET
     params = QueryDict(source.get("entry_filters", "")) if "entry_filters" in source else request.GET
-    result = QueryDict(mutable=True)
-    for key in FILTER_KEYS:
-        if key in params:
-            result.setlist(key, params.getlist(key))
-    return result
+    return plan_query(params)
 
 
 def editor_suffix(params):

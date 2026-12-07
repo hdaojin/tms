@@ -7,11 +7,18 @@
     {% include "components/form_errors.html" with form=form %}
     <div class="grid gap-4 md:grid-cols-2">
       {% include "components/field.html" with field=form.training_cycle %}
-      {% include "components/field.html" with field=form.title %}
+      {% include "components/field.html" with field=form.implementation_audience %}
       {% include "components/field.html" with field=form.start_date %}
       {% include "components/field.html" with field=form.end_date %}
     </div>
-    {% include "components/field.html" with field=form.implementation_audience %}
+    <div>
+      <p class="font-semibold" id="plan-title-preview-label">计划标题预览</p>
+      <output class="block wrap-anywhere" aria-labelledby="plan-title-preview-label"
+              data-plan-title-preview data-default-audience="{{ form.instance.implementation_audience }}">{% if form.instance.pk %}{{ form.instance.full_title }}{% else %}选择训练周期并填好起止日期后生成。{% endif %}</output>
+    </div>
+    {% if form.is_priority %}
+      {% include "components/field.html" with field=form.is_priority %}
+    {% endif %}
     <fieldset class="fieldset">
       <legend class="fieldset-legend">每日时段</legend>
       <p>早读和晚上可将起止时间同时留空，表示不设置该时段。</p>
@@ -45,4 +52,5 @@
   {{ block.super }}
   {{ form.media }}
   <script src="{% static 'js/training-plan-people.js' %}" defer></script>
+  <script src="{% static 'js/training-plan-title.js' %}" defer></script>
 {% endblock %}

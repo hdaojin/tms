@@ -3,6 +3,7 @@
 {% block container_class %}tms-container-full{% endblock %}
 {% block content %}
   {% include "training/partials/plan_staff_section.html" with plan=plan role=coach_section.role current=coach_section.current candidates=coach_section.candidates role_options=coach_section.role_options is_duty=False error=coach_section.error %}
+  {% if not adding %}{% include "training/partials/plan_domain_coaches.html" %}{% endif %}
   {% include "training/partials/plan_staff_section.html" with plan=plan role=duty_section.role current=duty_section.current candidates=duty_section.candidates role_options=duty_section.role_options is_duty=True error=duty_section.error %}
   {% include "training/partials/plan_participant_section.html" %}
 {% endblock %}

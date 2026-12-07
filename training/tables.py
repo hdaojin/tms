@@ -43,13 +43,25 @@ class TrainingCycleTable(BaseTable):
 
 
 class TrainingPlanTable(BaseTable):
+    def render_title(self, value, record):
+        audience = record.implementation_audience
+        if not audience:
+            return value
+        return format_html("<strong>{}</strong> · {}", audience, record.compact_date_title)
+
+    def value_title(self, value):
+        return value
+
     def render_status(self, record):
         return record.display_status
 
     def render_board_status(self, value):
         return "是" if value else "否"
 
-    title = DetailLinkColumn("training:plan_detail", verbose_name="计划标题")
+    title = DetailLinkColumn(
+        "training:plan_detail", verbose_name="计划标题", accessor="list_title",
+        order_by=("implementation_audience", "start_date", "end_date", "pk"),
+    )
     start_date = BaseDateColumn()
     end_date = BaseDateColumn()
     board_status = tables.Column(accessor="is_on_board", verbose_name="是否上屏", orderable=False)

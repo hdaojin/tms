@@ -1,0 +1,65 @@
+<form method="post"{% if not batch_form %} action="{{ editor_url }}"{% endif %}{% if inline_request %} hx-post="{{ editor_url }}" hx-target="closest [data-cell-editor]"{% endif %}
+      data-cell-form data-kind="{{ kind }}"{% if batch_form %} data-batch-cell data-target="{{ target.pk }}"{% endif %} class="min-w-0 space-y-2 text-left text-sm font-normal {% if batch_form %}m-1 rounded-field border border-base-300 bg-base-100 p-2.5{% elif inline_request and kind != 'day' %}px-3 pb-2.5{% else %}rounded-field border border-primary bg-base-100 p-2.5{% endif %}">
+  {% if not batch_form %}
+  {% csrf_token %}
+  <input type="hidden" name="position" value="{{ position }}">
+  {% endif %}
+  {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+  <p class="text-xs font-semibold text-primary" data-editor-heading tabindex="-1">
+    {{ day.date|date:'n月j日' }}{% if kind != 'day' %} · {{ target.get_period_display }}{% endif %} · {% if kind == 'task' %}任务{% elif kind == 'slot' %}排班{% else %}值班与备注{% endif %}
+  </p>
+  {% if form.errors %}<div class="rounded-field bg-error/10 p-2 text-xs text-base-content" role="alert" tabindex="-1">
+    {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+    {% for field in form.visible_fields %}{% for error in field.errors %}<p>{{ field.label }} · {{ error }}</p>{% endfor %}{% endfor %}
+    {% for field in form.hidden_fields %}{% for error in field.errors %}<p>编辑信息无效，请重新载入这一格。</p>{% endfor %}{% endfor %}
+  </div>{% endif %}
+  {% for field in form.visible_fields %}
+    {% if field.name != 'date' and field.name != 'period' and field.name != 'coaches_all' %}
+      {% if field.name == 'duty_coaches' or field.name == 'coaches' %}
+        {% if field.name == 'coaches' %}
+        <details data-coach-adjustment open class="min-w-0">
+          <summary class="cursor-pointer wrap-anywhere text-xs">
+            <span data-coach-summary>负责教练</span>
+            <span class="link link-hover ml-1">调整</span>
+          </summary>
+          <label class="my-1 flex items-center gap-2 text-xs">{{ form.coaches_all }} {{ form.coaches_all.label }}</label>
+        {% endif %}
+        <fieldset class="min-w-0" data-people-field="{{ field.name }}">
+          <legend class="text-xs">{{ field.label }}</legend>
+          <div class="grid max-h-24 gap-1 overflow-auto rounded-field border border-base-300 bg-base-200/40 p-1.5">
+            {% for person in field %}<label class="flex min-w-0 items-start gap-1.5 text-xs">{{ person.tag }}<span class="wrap-anywhere" data-coach-label>{{ person.choice_label }}</span></label>{% endfor %}
+          </div>
+        </fieldset>
+        {% if field.name == 'coaches' %}</details>{% endif %}
+      {% else %}
+      <label class="{% if field.name == 'duty_all' %}flex items-center gap-2{% else %}grid min-w-0 gap-0.5{% endif %} text-xs">
+        {% if field.name == 'duty_all' %}{{ field }}{% endif %}
+        <span>{{ field.label }}</span>
+        {% if field.name != 'duty_all' %}{{ field }}{% endif %}
+      </label>
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+  {% if not batch_form and requires_reason %}
+    <label class="grid gap-1 text-xs">调整原因和实际执行情况<textarea class="textarea textarea-sm w-full" name="reason" rows="2" required>{{ reason }}</textarea></label>
+    <label class="flex items-start gap-2 text-xs"><input class="checkbox checkbox-xs" name="consultation_confirmed" value="1" type="checkbox"{% if consultation %} checked{% endif %}>已与相关教练线下沟通并取得同意</label>
+  {% endif %}
+  {% if not batch_form %}<div class="flex flex-wrap items-center gap-1">
+    {% if conflict %}
+      <a class="btn btn-outline btn-xs" href="{{ editor_get_url }}"{% if inline_request %} hx-get="{{ editor_get_url }}" hx-target="closest [data-cell-editor]"{% endif %} data-cell-reload>重新载入</a>
+    {% else %}
+      <button class="btn btn-primary btn-xs" type="submit">{% if requires_reason %}提交审批{% else %}保存{% endif %}</button>
+    {% endif %}
+    <a class="btn btn-ghost btn-xs" href="{{ cancel_url }}" data-cell-cancel>取消</a>
+    {% if full_editor %}<a class="btn btn-ghost btn-xs" href="{{ full_editor }}"{% if inline_request %} hx-get="{{ full_editor }}" hx-target="#plan-task-editor" data-plan-details{% endif %}>编辑详细内容</a>{% endif %}
+  </div>{% endif %}
+  {% if inline_request %}
+    <div class="space-y-1 rounded-field border border-warning/60 bg-warning/10 p-2 text-xs" data-discard-notice hidden>
+      <p role="status">这一格还有未保存的修改。</p>
+      <div class="flex flex-wrap gap-1">
+        <button class="btn btn-ghost btn-xs" type="button" data-cell-keep>继续编辑</button>
+        <button class="btn btn-outline btn-xs" type="button" data-cell-discard>放弃修改</button>
+      </div>
+    </div>
+  {% endif %}
+</form>

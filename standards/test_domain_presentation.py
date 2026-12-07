@@ -48,6 +48,17 @@ class TechnicalDomainPresentationTests(TestCase):
         field = forms.ModelChoiceField(queryset=TechnicalDomain.objects.all())
         self.assertEqual(field.label_from_instance(self.domain), "网络服务")
 
+    def test_domain_color_accepts_hex_and_can_be_cleared(self):
+        values = {"skill_project": self.project.pk, "code": self.domain.code, "name": self.domain.name, "order": 0}
+        form = TechnicalDomainForm(instance=self.domain, data=values | {"color": "#1677C2"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().color, "#1677C2")
+        invalid = TechnicalDomainForm(instance=self.domain, data=values | {"color": "red"})
+        self.assertIn("color", invalid.errors)
+        clear = TechnicalDomainForm(instance=self.domain, data=values | {"color": ""})
+        self.assertTrue(clear.is_valid(), clear.errors)
+        self.assertEqual(clear.save().color, "")
+
     def test_display_pages_hide_domain_code_but_edit_keeps_it(self):
         self.domain.is_active = True
         self.domain.save()

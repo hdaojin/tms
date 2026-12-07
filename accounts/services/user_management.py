@@ -232,7 +232,7 @@ def preview_users(*, actor, ids, payload):
         state["training"] = _departure_state(impacts)
     names = {user.pk: get_user_display_name(user) for user in users}
     training = [{
-        "plan": plan.title,
+        "plan": plan.compact_title,
         "added": [(task, names[user_id]) for task, user_id, _ in added],
         "removed": [(task, names[user_id]) for task, user_id, _ in removed],
         "log_dates": [(names[user_id], days) for user_id, days in log_dates],
