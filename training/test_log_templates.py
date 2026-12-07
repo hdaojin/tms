@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from .daily_progress import training_upload_url
 from .forms import TrainingLogForm, TrainingLogTemplateForm
 from .log_templates import save_log_template, delete_log_template
 from .models import TrainingCycle, TrainingCycleMember, TrainingLog, TrainingLogTemplate
@@ -66,18 +67,17 @@ class LogTemplateTests(TrainingFixtureMixin, TestCase):
         self.assertNotContains(daily, self.template2.name)
         self.assertContains(daily, self.url(self.template1))
         self.assertNotContains(daily, f'href="{reverse("training:log_template_list")}"')
-        backfill = self.client.get(reverse("training:log_backfill"))
-        self.assertContains(backfill, 'hx-target="#log-template-downloads"')
-        fragment = self.client.get(reverse("training:log_template_links"), {"training_cycle": self.cycle2.pk})
-        self.assertContains(fragment, self.template2.name)
-        self.assertNotContains(fragment, self.template1.name)
+        url = training_upload_url(self.cycle2.pk, timezone.localdate() - timedelta(days=1))
+        backfill = self.client.get(url)
+        self.assertContains(backfill, self.template2.name)
+        self.assertContains(backfill, self.url(self.template2, backfill=True))
+        self.assertNotContains(backfill, self.template1.name)
         for value in ("bad", "9" * 100, "", "-1"):
-            response = self.client.get(reverse("training:log_template_links"), {"training_cycle": value})
-            self.assertNotContains(response, self.template1.name)
-            self.assertNotContains(response, self.template2.name)
-        # 表单校验失败后仍按提交的周期展示模板。
-        response = self.client.post(reverse("training:log_backfill"), {"training_cycle": self.cycle2.pk})
+            response = self.client.get(training_upload_url(value, timezone.localdate() - timedelta(days=1)))
+            self.assertEqual(response.status_code, 404)
+        response = self.client.post(url, {"training_cycle": self.cycle1.pk})
         self.assertContains(response, self.template2.name)
+        self.assertNotContains(response, self.template1.name)
 
     def test_download_rechecks_membership_state_permission_and_active_flag(self):
         response = self.client.get(self.url(self.template1))
@@ -104,7 +104,6 @@ class LogTemplateTests(TrainingFixtureMixin, TestCase):
         self.student.user_permissions.clear()
         self.client.force_login(self.student)
         self.assertEqual(self.client.get(self.url(self.template2, backfill=True)).status_code, 404)
-        self.assertEqual(self.client.get(reverse("training:log_template_links")).status_code, 403)
         self.client.force_login(self.manager)
         response = self.client.get(self.url(self.template1))
         self.assertEqual(response.status_code, 200)
@@ -183,7 +182,7 @@ class LogTemplateTests(TrainingFixtureMixin, TestCase):
                 save_training_log(log, [])
             form = TrainingLogForm({"training_date": (today - timedelta(days=1)).isoformat(),
                                     "training_cycle": self.cycle1.pk}, {"document": upload},
-                                   author=self.student, backfill=True)
+                                   author=self.student, fixed_day=(self.cycle1, today - timedelta(days=1)))
             self.assertFalse(form.is_valid())
             self.assertIn("document", form.errors)
         legacy = TrainingLog.objects.create(training_cycle=self.cycle1, author=self.student,

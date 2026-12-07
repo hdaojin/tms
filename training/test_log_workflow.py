@@ -12,6 +12,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from .daily_progress import training_upload_url
 from .forms import TrainingLogForm
 from .log_files import DUPLICATE_LOG_MESSAGE
 from .models import TrainingCycle, TrainingCycleMember, TrainingLog, TrainingPlan
@@ -29,7 +30,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(log.updated_at, created)
         for index, summary in enumerate(["更新摘要", "更新摘要"], start=1):
             saved = created + timedelta(hours=index)
-            form = TrainingLogForm(self.data(summary=summary), instance=log, author=self.user, backfill=True)
+            form = TrainingLogForm(self.data(summary=summary), instance=log, author=self.user)
             self.assertTrue(form.is_valid(), form.errors)
             with patch("django.utils.timezone.now", return_value=saved):
                 form.save()
@@ -154,19 +155,18 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
             self.assertTrue(daily.is_valid(), daily.errors)
             self.assertEqual(daily.cleaned_data["training_date"], today)
             self.assertTrue(daily.fields["training_date"].disabled)
+            response = self.client.post(training_upload_url(self.period.pk, tomorrow), {"document": self.upload()})
+            self.assertEqual(response.status_code, 404)
             for rejected in (today, tomorrow):
-                form = TrainingLogForm(self.data(training_date=rejected.isoformat()),
-                                       {"document": self.upload()}, author=self.user, backfill=True)
-                self.assertFalse(form.is_valid())
                 log = TrainingLog(training_cycle=self.period, author=self.user, training_date=rejected,
                                   topic="补交日志", document=self.upload())
                 with self.assertRaises(ValidationError):
                     save_training_log(log, [], backfill=True)
             yesterday = today - timedelta(days=1)
             valid = TrainingLogForm(self.data(training_date=yesterday.isoformat()),
-                                    {"document": self.upload()}, author=self.user, backfill=True)
+                                    {"document": self.upload()}, author=self.user, fixed_day=(self.period, yesterday))
             self.assertTrue(valid.is_valid(), valid.errors)
-            self.assertEqual(valid.fields["training_date"].widget.attrs["max"], yesterday.isoformat())
+            self.assertEqual(valid.cleaned_data["training_date"], yesterday)
             admin_form = TrainingLogAdminForm(
                 self.data(author=self.user.pk, training_date=tomorrow.isoformat()),
                 {"document": self.upload()},
@@ -180,7 +180,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         log = TrainingLog.objects.create(training_cycle=self.period, author=self.user,
                                          training_date=date(2026, 3, 2), topic="旧日志")
         future = timezone.localdate() + timedelta(days=1)
-        form = TrainingLogForm(self.data(training_date=future.isoformat()), instance=log, author=self.user, backfill=True)
+        form = TrainingLogForm(self.data(training_date=future.isoformat()), instance=log, author=self.user)
         self.assertFalse(form.is_valid())
         self.assertIn("训练日期不能晚于今天", str(form.errors["training_date"]))
         log.training_date = future
@@ -190,9 +190,10 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(log.training_date, date(2026, 3, 2))
 
     def create_log(self, user=None, **kwargs):
-        backfill = kwargs.pop("backfill", True)
-        form = TrainingLogForm(self.data(**kwargs), {"document": self.upload()}, author=user or self.user,
-                               backfill=backfill)
+        data = self.data(**kwargs)
+        cycle = TrainingCycle.objects.get(pk=data["training_cycle"])
+        form = TrainingLogForm(data, {"document": self.upload()}, author=user or self.user,
+                               fixed_day=(cycle, date.fromisoformat(data["training_date"])))
         self.assertTrue(form.is_valid(), form.errors)
         return form.save()
 
@@ -206,9 +207,10 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(form["training_cycle"].value(), self.period.pk)
         self.assertNotContains(response, '<select name="training_cycle"')
         self.assertContains(response, f'value="{today:%Y-%m-%d}"')
-        self.assertContains(response, "上传当天训练日志")
-        self.assertContains(response, "只能提交当天训练日志；历史日志请使用")
-        self.assertContains(response, f'href="{reverse("training:log_backfill")}">补交入口</a>')
+        self.assertContains(response, "上传训练日志")
+        self.assertNotContains(response, "补交入口")
+        self.assertNotContains(self.client.get(reverse("training:log_list")), "补交历史训练日志")
+        self.assertEqual(self.client.get("/training/logs/backfill/").status_code, 404)
         recent.status = "completed"
         recent.save()
         self.period.status = "completed"
@@ -217,7 +219,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_names_roles_original_extension_and_training_month(self):
         for user, label in [(self.user, "选手日志-夏国金"), (self.coach, "教练日志-肖威")]:
-            form = TrainingLogForm(self.data(), {"document": self.upload("original.PDF")}, author=user, backfill=True)
+            form = TrainingLogForm(self.data(), {"document": self.upload("original.PDF")}, author=user,
+                                   fixed_day=(self.period, date(2026, 3, 2)))
             self.assertTrue(form.is_valid(), form.errors)
             log = form.save()
             expected = f"网络系统管理项目2026年03月02日{label}.PDF"
@@ -227,12 +230,14 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_duplicate_author_day_and_same_name_different_author(self):
         self.create_log()
-        form = TrainingLogForm(self.data(), {"document": SimpleUploadedFile("different.txt", b"text")}, author=self.user, backfill=True)
+        fixed_day = (self.period, date(2026, 3, 2))
+        form = TrainingLogForm(self.data(), {"document": SimpleUploadedFile("different.txt", b"text")},
+                               author=self.user, fixed_day=fixed_day)
         self.assertFalse(form.is_valid())
         self.assertIn(DUPLICATE_LOG_MESSAGE, str(form.errors))
         other = User.objects.create_user("same_name", last_name="夏", first_name="国金")
         TrainingCycleMember.objects.create(training_cycle=self.period, user=other, role="competitor", is_current=True)
-        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=other, backfill=True)
+        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=other, fixed_day=fixed_day)
         self.assertFalse(form.is_valid())
         self.assertIn(DUPLICATE_LOG_MESSAGE, str(form.errors))
 
@@ -240,7 +245,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.create_log()
         other = self.active_cycle("OTHER", end_date=None)
         TrainingCycleMember.objects.create(training_cycle=other, user=self.user, role="competitor")
-        log = self.create_log(training_cycle=other.pk, backfill=True)
+        log = self.create_log(training_cycle=other.pk)
         self.assertIn("logs/OTHER/2026/03/", log.document.name)
 
     def test_membership_always_required_and_real_name_required_only_for_file(self):
@@ -251,10 +256,10 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertFalse(TrainingLogForm(self.data(), author=outsider).is_valid())
         self.user.first_name = self.user.last_name = ""
         self.user.save()
-        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user, backfill=True)
+        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user)
         self.assertFalse(form.is_valid())
         self.assertIn("真实姓名", str(form.errors))
-        form = TrainingLogForm(self.data(), author=self.user, backfill=True)
+        form = TrainingLogForm(self.data(), author=self.user)
         self.assertFalse(form.is_valid())
         self.assertIn("document", form.errors)
         log = TrainingLog.objects.create(training_cycle=self.period, author=self.user,
@@ -266,27 +271,73 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
     def test_file_required_on_both_creation_pages_and_in_service(self):
         from core.uploads import TRAINING_LOG_UPLOAD_SPEC
 
-        for backfill in (False, True):
-            form = TrainingLogForm(self.data(), author=self.user, backfill=backfill)
+        past_day = date(2026, 3, 2)
+        for fixed_day in (None, (self.period, past_day)):
+            form = TrainingLogForm(self.data(), author=self.user, fixed_day=fixed_day)
             self.assertFalse(form.is_valid())
             self.assertIn("document", form.errors)
             log = TrainingLog(training_cycle=self.period, author=self.user,
                               training_date=date(2026, 3, 2), topic="无文件")
             with self.assertRaisesMessage(ValidationError, "请上传日志文件"):
-                save_training_log(log, [], backfill=backfill)
+                save_training_log(log, [], backfill=fixed_day is not None)
         self.assertFalse(TrainingLog.objects.exists())
-        for name in ("training:log_create", "training:log_backfill"):
-            response = self.client.get(reverse(name))
+        for url in (reverse("training:log_create"), training_upload_url(self.period.pk, past_day)):
+            response = self.client.get(url)
             self.assertTemplateUsed(response, "common/form.html")
             self.assertTemplateUsed(response, "components/file_upload.html")
             self.assertContains(response, "日志文件")
             self.assertContains(response, TRAINING_LOG_UPLOAD_SPEC.help_text("上传日志文件"))
+            self.assertEqual(response.context["form"].fields["document"].widget.attrs["accept"], ".pdf")
             self.assertTrue(response.context["form"].fields["document"].required)
+
+    def test_daily_and_backfill_uploads_require_pdf_extension_and_signature(self):
+        self.enterContext(patch("django.utils.timezone.localdate", return_value=date(2026, 3, 3)))
+        for day, backfill in ((date(2026, 3, 3), False), (date(2026, 3, 2), True)):
+            upload_page = self.client.get(training_upload_url(self.period.pk, day))
+            form = BeautifulSoup(upload_page.content, "html.parser").select_one('form[enctype="multipart/form-data"]')
+            url = form["action"]
+            for filename, content, message in (
+                ("log.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "仅支持以下格式的文件：pdf"),
+                ("log.docx", b"PK\x03\x04document", "仅支持以下格式的文件：pdf"),
+                ("log.pdf", b"PK\x03\x04document", "文件扩展名与实际文件类型不一致"),
+            ):
+                with self.subTest(day=day, filename=filename):
+                    response = self.client.post(url, self.data(
+                        training_date=day.isoformat(), document=SimpleUploadedFile(filename, content),
+                    ))
+                    self.assertContains(response, message)
+                    self.assertFalse(TrainingLog.objects.filter(training_date=day).exists())
+            response = self.client.post(url, self.data(training_date=day.isoformat(), document=self.upload()))
+            log = TrainingLog.objects.get(training_date=day)
+            self.assertRedirects(response, reverse("training:log_detail", args=[log.pk]))
+            self.assertEqual(log.is_backfill, backfill)
+
+    def test_legacy_word_log_can_edit_metadata_and_download_original(self):
+        content = b"PK\x03\x04document"
+        log = TrainingLog(training_cycle=self.period, author=self.user, training_date=date(2026, 3, 2))
+        log.document.save("old.docx", SimpleUploadedFile("old.docx", content))
+        original = log.document.name
+        form = TrainingLogForm(self.data(summary="前台更新"), instance=log, author=self.user)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().summary, "前台更新")
+
+        self.user.is_staff = self.user.is_superuser = True
+        self.user.save()
+        response = self.client.post(reverse("admin:training_traininglog_change", args=[log.pk]),
+                                    self.data(author=self.user.pk, summary="后台更新"))
+        self.assertRedirects(response, reverse("admin:training_traininglog_changelist"))
+        log.refresh_from_db()
+        self.assertEqual(log.summary, "后台更新")
+        self.assertEqual(log.document.name, original)
+        response = self.client.get(reverse("training:log_download", args=[log.pk]))
+        self.addCleanup(response.close)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b"".join(response.streaming_content), content)
 
     def test_old_text_log_can_edit_without_upload(self):
         log = TrainingLog.objects.create(training_cycle=self.period, author=self.user,
                                          training_date=date(2026, 3, 2), topic="旧日志")
-        form = TrainingLogForm(self.data(summary="补充说明"), instance=log, author=self.user, backfill=True)
+        form = TrainingLogForm(self.data(summary="补充说明"), instance=log, author=self.user)
         self.assertTrue(form.is_valid(), form.errors)
         form.save()
         log.refresh_from_db()
@@ -384,7 +435,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(len(list(Path(self.media.name).rglob("*.pdf"))), 1)
 
     def test_failed_save_cleans_new_file_and_record(self):
-        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user, backfill=True)
+        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user,
+                               fixed_day=(self.period, date(2026, 3, 2)))
         self.assertTrue(form.is_valid(), form.errors)
         original_save = TrainingLog.save
 
@@ -401,7 +453,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
     def test_text_log_can_add_file_and_historical_file_stays_untouched(self):
         log = TrainingLog.objects.create(training_cycle=self.period, author=self.user, training_date=date(2026, 3, 2),
                                          topic="文字日志")
-        form = TrainingLogForm(self.data(), {"document": self.upload()}, instance=log, author=self.user, backfill=True)
+        form = TrainingLogForm(self.data(), {"document": self.upload()}, instance=log, author=self.user)
         self.assertTrue(form.is_valid(), form.errors)
         form.save()
         legacy = TrainingLog.objects.create(training_cycle=self.period, author=self.coach, training_date=date(2026, 3, 2),
@@ -423,7 +475,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_http_upload_duplicate_and_delete_return_to_list(self):
         self.publish_log_plan()
-        url = reverse("training:log_backfill")
+        url = training_upload_url(self.period.pk, date(2026, 3, 2))
         response = self.client.post(url, self.data(document=self.upload()))
         log = TrainingLog.objects.get(author=self.user)
         self.assertRedirects(response, reverse("training:log_detail", args=[log.pk]))
@@ -442,7 +494,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         filename = "logs/C1/2026/03/网络系统管理项目2026年03月02日选手日志-夏国金.pdf"
         storage = TrainingLog._meta.get_field("document").storage
         storage.save(filename, self.upload())
-        response = self.client.post(reverse("training:log_backfill"), self.data(document=self.upload()))
+        url = training_upload_url(self.period.pk, date(2026, 3, 2))
+        response = self.client.post(url, self.data(document=self.upload()))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, DUPLICATE_LOG_MESSAGE)
         self.assertFalse(TrainingLog.objects.exists())

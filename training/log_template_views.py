@@ -1,12 +1,10 @@
 from pathlib import Path
 
 from django.contrib import messages
-from django.contrib.auth.decorators import permission_required
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.exceptions import ValidationError
-from django.shortcuts import get_object_or_404, render
-from django.urls import reverse, reverse_lazy
-from django.views.decorators.http import require_GET
+from django.shortcuts import get_object_or_404
+from django.urls import reverse_lazy
 from django.views.generic import CreateView, UpdateView, DeleteView, View
 from django_tables2 import SingleTableView
 
@@ -97,27 +95,5 @@ class LogTemplateDownloadView(View):
 
 
 def log_template_context(user, cycle_id, *, backfill=False):
-    # 无效的选择不能扩大成全部模板。
-    cycle_id = str(cycle_id or "")
-    templates = downloadable_log_templates(user, backfill=backfill)
-    valid_id = cycle_id.isdecimal() and len(cycle_id) <= 19 and int(cycle_id) <= 2**63 - 1
-    templates = templates.filter(training_cycle_id=int(cycle_id)) if valid_id else templates.none()
+    templates = downloadable_log_templates(user, backfill=backfill).filter(training_cycle_id=cycle_id)
     return {"log_templates": templates, "template_cycle_selected": bool(cycle_id), "template_backfill": backfill}
-
-
-@require_GET
-@permission_required("training.add_traininglog", raise_exception=True)
-def log_template_links(request):
-    return render(request, "training/_log_template_links.html", log_template_context(
-        request.user, request.GET.get("training_cycle"), backfill=True,
-    ))
-
-
-def configure_log_template_form(form, *, backfill):
-    if backfill:
-        form.fields["training_cycle"].widget.attrs.update({
-            "hx-get": reverse("training:log_template_links"),
-            "hx-trigger": "change, reset from:closest form delay:1ms",
-            "hx-target": "#log-template-downloads", "hx-swap": "outerHTML",
-            "hx-include": "this", "hx-sync": "this:replace",
-        })

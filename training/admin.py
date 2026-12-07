@@ -3,6 +3,7 @@ from django import forms
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from accounts.services.users import get_user_display_name
+from core.uploads import TRAINING_LOG_UPLOAD_SPEC
 from .log_management import delete_training_logs
 from .models import (
     TaskExecution,
@@ -189,8 +190,16 @@ class TrainingLogAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["document"].required = not self.instance.pk
+        self.fields["document"].widget.attrs.update(TRAINING_LOG_UPLOAD_SPEC.widget_attrs())
+        self.fields["document"].help_text = TRAINING_LOG_UPLOAD_SPEC.help_text("上传日志文件")
         if self.instance.pk:
             self.fields["training_cycle"].disabled = True
+
+    def _get_validation_exclusions(self):
+        exclusions = super()._get_validation_exclusions()
+        if self.instance.pk and not self.files.get("document"):
+            exclusions.add("document")
+        return exclusions
 
     def clean(self):
         cleaned = super().clean()

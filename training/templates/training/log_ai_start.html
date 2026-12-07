@@ -7,19 +7,6 @@
       <p>该训练日已有正式日志。</p>
       {% if perms.training.view_traininglog %}<a class="link" href="{{ existing_url }}">查看日志</a>{% endif %}
     {% endif %}
-    {% if day_form %}
-      <form method="post" class="space-y-3">
-        {% csrf_token %}
-        {% include "components/form_errors.html" with form=day_form %}
-        <div class="grid gap-3 sm:grid-cols-2">
-          {% for field in day_form %}{% include "components/field.html" %}{% endfor %}
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button class="btn btn-primary" type="submit" name="log_mode" value="write">在线编写</button>
-          <button class="btn btn-outline" type="submit" name="log_mode" value="upload">上传已写好的文件</button>
-        </div>
-      </form>
-    {% endif %}
   </div>
 </div>
 {% endblock %}

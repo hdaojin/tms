@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .admin import CycleMemberAdminForm
+from .daily_progress import training_upload_url
 from .forms import TrainingLogForm
 from .models import TaskExecution, TrainingCycle, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingTask
 from .services import remove_cycle_member, save_cycle_member, save_training_log
@@ -206,26 +207,28 @@ class CycleMemberTests(TrainingFixtureMixin, TestCase):
             save_training_log(log, [])
 
     def test_backfill_membership_status_dates_and_permission(self):
+        day = date(2026, 1, 2)
         self.cycle2.status = TrainingCycle.Status.COMPLETED
         self.cycle2.save()
-        form = TrainingLogForm(self.data(training_cycle=self.cycle2.pk),
-                               {"document": SimpleUploadedFile("log.pdf", b"%PDF-1.4\ntraining")},
-                               author=self.user, backfill=True)
-        self.assertTrue(form.is_valid(), form.errors)
-        form.save()
+        url = training_upload_url(self.cycle2.pk, day)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.user.user_permissions.add(Permission.objects.get(
+            content_type__app_label="training", codename="add_traininglog",
+        ))
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        response = self.client.post(url, {"document": SimpleUploadedFile("log.pdf", b"%PDF-1.4\ntraining")})
+        self.assertEqual(response.status_code, 302)
+        log = TrainingLog.objects.get(author=self.user)
+        self.assertEqual((log.training_cycle, log.training_date, log.is_backfill), (self.cycle2, day, True))
         self.member.refresh_from_db()
         self.assertTrue(self.member.is_current)
-        self.assertFalse(TrainingLogForm(self.data(training_date="2026-02-01"), author=self.user).is_valid())
+        self.assertEqual(self.client.get(training_upload_url(self.cycle2.pk, date(2026, 2, 1))).status_code, 404)
         self.cycle2.status = TrainingCycle.Status.ARCHIVED
         self.cycle2.save()
-        self.assertFalse(TrainingLogForm(self.data(training_cycle=self.cycle2.pk),
-                                         author=self.user, backfill=True).is_valid())
+        self.assertEqual(self.client.get(url).status_code, 404)
         unjoined = self.active_cycle("UNJOINED")
-        self.assertFalse(TrainingLogForm(self.data(training_cycle=unjoined.pk),
-                                         author=self.user, backfill=True).is_valid())
-        self.assertEqual(self.client.get(reverse("training:log_backfill")).status_code, 403)
-        self.grant("add_traininglog")
-        self.assertEqual(self.client.get(reverse("training:log_backfill")).status_code, 200)
+        self.assertEqual(self.client.get(training_upload_url(unjoined.pk, day)).status_code, 404)
 
     def test_missing_or_completed_current_blocks_creation_without_fallback(self):
         self.cycle1.status = TrainingCycle.Status.COMPLETED

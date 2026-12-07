@@ -2,7 +2,7 @@
   <div class="card-body">
     <h2 id="log-template-heading" class="card-title">训练日志模板</h2>
     {% if not template_cycle_selected %}
-      <p>请先选择有效的训练周期，再查看可用模板。</p>
+      <p>当前没有可用于提交日志的训练周期。</p>
     {% else %}
       <ul class="space-y-3">
         {% for template in log_templates %}

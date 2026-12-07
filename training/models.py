@@ -14,6 +14,7 @@ from core.models import TimestampedModel
 from core.uploads import (
     PrivateMediaStorage,
     TRAINING_ATTACHMENT_UPLOAD_SPEC,
+    TRAINING_LOG_TEMPLATE_UPLOAD_SPEC,
     TRAINING_LOG_UPLOAD_SPEC,
     TRAINING_TASK_ATTACHMENT_UPLOAD_SPEC,
     UploadSignatureValidator,
@@ -42,7 +43,7 @@ class TrainingLogTemplate(TimestampedModel):
     training_cycle = models.ForeignKey("TrainingCycle", verbose_name="训练周期", on_delete=models.PROTECT,
                                        related_name="log_templates")
     file = models.FileField("模板文件", storage=training_storage, upload_to=log_template_upload_path,
-                            max_length=500, validators=[*TRAINING_LOG_UPLOAD_SPEC.validators(),
+                            max_length=500, validators=[*TRAINING_LOG_TEMPLATE_UPLOAD_SPEC.validators(),
                                                         UploadSignatureValidator()])
     description = models.TextField("说明", blank=True)
     order = models.PositiveIntegerField("显示顺序", default=0)

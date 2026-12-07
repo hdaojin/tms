@@ -401,23 +401,17 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         with patch("django.utils.timezone.now", return_value=datetime(2026, 2, 1, tzinfo=utc_timezone.utc)):
             self.fill()
             self.client.force_login(self.student)
-            response = self.client.post(f"{reverse('training:log_ai_start')}?history=1", self.day_fields, follow=True)
+            response = self.client.get(reverse("training:log_ai_start"), self.day_fields)
         self.assertContains(response, "当日任务与完成情况")
         self.assertContains(response, "2026-01-01")
         self.assertFalse(TrainingLogDraft.objects.exists())
 
     def test_history_upload_keeps_the_day_and_continues_after_completion(self):
         self.client.force_login(self.student)
-        chooser = f"{reverse('training:log_ai_start')}?history=1"
         query = f"?cycle={self.cycle_obj.pk}&training_date={self.day}"
-        upload = reverse("training:log_backfill") + query
+        upload = reverse("training:log_create") + query
         progress = reverse("training:daily_progress") + query + "&log_next=upload"
         with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 2, tzinfo=utc_timezone.utc)):
-            response = self.client.get(chooser)
-            date_field = BeautifulSoup(response.content, "html.parser").find("input", attrs={"name": "training_date"})
-            self.assertEqual((date_field["value"], date_field["max"]), (str(self.day), str(self.day)))
-            response = self.client.post(chooser, {**self.day_fields, "log_mode": "upload"})
-            self.assertEqual(response.context["completion_url"], progress)
             self.assertEqual(self.client.get(upload).context["completion_url"], progress)
 
             version = self.client.get(progress).context["version"]
@@ -428,7 +422,6 @@ class TrainingLogAITests(ProcessFixture, TestCase):
             self.assertRedirects(completed, upload)
             form = self.client.get(upload).context["form"]
             self.assertEqual(form.fixed_day, (self.cycle_obj, self.day))
-            self.assertRedirects(self.client.post(chooser, {**self.day_fields, "log_mode": "upload"}), upload)
             self.assertFalse(TrainingLogDraft.objects.exists())
 
     def test_role_materials_and_coverage(self):
@@ -763,13 +756,15 @@ class TrainingLogAITests(ProcessFixture, TestCase):
             self.assertContains(response, "请先填写训练完成情况")
             self.assertContains(self.client.get(upload), "请先填写训练完成情况")
             self.fill()
-            self.assertIn(reverse("training:log_backfill"), upload)
+            self.assertIn(reverse("training:log_create"), upload)
             self.assertIn(f"training_date={self.day}", upload)
-            form = self.client.get(upload).context["form"]
+            upload_page = self.client.get(upload)
+            form = upload_page.context["form"]
             self.assertTrue(form.fields["training_date"].disabled)
             self.assertTrue(form.fields["training_cycle"].disabled)
+            rendered_form = BeautifulSoup(upload_page.content, "html.parser").select_one('form[enctype="multipart/form-data"]')
             posted = self.client.post(
-                upload,
+                rendered_form["action"],
                 {
                     "training_cycle": self.cycle_obj.pk + 1,
                     "training_date": "2026-01-02",
@@ -1230,8 +1225,10 @@ class TrainingLogAITests(ProcessFixture, TestCase):
 
     def test_upload_entry_keeps_file_and_removes_metadata_fields(self):
         self.client.force_login(self.student)
-        for name in ("log_create", "log_backfill"):
-            response = self.client.get(reverse(f"training:{name}"))
+        url = reverse("training:log_create")
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 2, tzinfo=utc_timezone.utc)):
+            responses = (self.client.get(url), self.client.get(url, self.day_fields))
+        for response in responses:
             self.assertNotContains(response, ">AI 辅助编写</a>")
             self.assertIn("document", response.context["form"].fields)
             self.assertFalse({"topic", "summary", "executions"} & response.context["form"].fields.keys())

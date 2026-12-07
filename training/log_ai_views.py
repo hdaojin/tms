@@ -281,53 +281,39 @@ def start(request):
     require_permissions(
         user, "training.add_traininglog", "training.view_taskexecution", "training.view_trainingprogress"
     )
-    history = request.GET.get("history") == "1"
-    selecting_history = history and "training_date" not in request.GET
-    values = (
-        (request.POST if request.method == "POST" else None) if selecting_history else default_day_query(user, request)
-    )
-    form = TrainingDayForm(values, user=user, history=selecting_history)
+    form = TrainingDayForm(default_day_query(user, request), user=user)
     existing = None
     error = ""
     completion_required = False
     completion_url = ""
     if form.is_valid():
         cycle, day = form.cleaned_data["cycle"], form.cleaned_data["training_date"]
-        if history != (day < timezone.localdate()):
-            error = "历史训练日请使用补交入口，日常编写仅支持今天。"
-        else:
-            existing = TrainingLog.objects.filter(author=user, training_cycle=cycle, training_date=day).first()
-            upload = selecting_history and request.method == "POST" and request.POST.get("log_mode") == "upload"
-            if not existing and log_completion_pending(user, cycle.pk, day):
-                completion_required = True
-                completion_url = with_log_return(
-                    log_completion_url(user, cycle.pk, day, resume="upload" if upload else "write"), request,
-                )
-            elif not existing:
-                if request.method == "POST" and selecting_history:
-                    url = training_upload_url(cycle.pk, day) if upload else training_day_url("training:log_ai_start", cycle.pk, day)
-                    return redirect(with_log_return(url, request))
-                lookup = {"author": user, "cycle": cycle, "training_date": day}
-                if request.method == "POST" and request.POST.get("action") != "preview":
-                    draft, _ = TrainingLogDraft.objects.get_or_create(**lookup)
-                    if not (request.POST.get("action") or request.POST.get("generate_section")):
-                        return redirect(with_log_return(reverse("training:log_ai_draft", args=[draft.pk]), request))
-                    return draft_page(request, draft=draft)
-                draft = TrainingLogDraft.objects.filter(**lookup).first()
-                if draft:
-                    if request.method == "POST" or request.GET.get("note_candidates") == "1":
-                        return draft_page(request, draft=draft)
+        existing = TrainingLog.objects.filter(author=user, training_cycle=cycle, training_date=day).first()
+        if not existing and log_completion_pending(user, cycle.pk, day):
+            completion_required = True
+            completion_url = with_log_return(log_completion_url(user, cycle.pk, day, resume="write"), request)
+        elif not existing:
+            lookup = {"author": user, "cycle": cycle, "training_date": day}
+            if request.method == "POST" and request.POST.get("action") != "preview":
+                draft, _ = TrainingLogDraft.objects.get_or_create(**lookup)
+                if not (request.POST.get("action") or request.POST.get("generate_section")):
                     return redirect(with_log_return(reverse("training:log_ai_draft", args=[draft.pk]), request))
-                return draft_page(request, draft=TrainingLogDraft(**lookup))
-    if not history and not error and not existing and not completion_required:
-        error = "请确认已设置进行中的当前训练周期。"
+                return draft_page(request, draft=draft)
+            draft = TrainingLogDraft.objects.filter(**lookup).first()
+            if draft:
+                if request.method == "POST" or request.GET.get("note_candidates") == "1":
+                    return draft_page(request, draft=draft)
+                return redirect(with_log_return(reverse("training:log_ai_draft", args=[draft.pk]), request))
+            return draft_page(request, draft=TrainingLogDraft(**lookup))
+    else:
+        error = ("无效的训练日志日期或周期。" if "cycle" in request.GET or "training_date" in request.GET
+                 else "请确认已设置进行中的当前训练周期。")
     if error:
         messages.error(request, error)
     return page(
         request,
         "log_ai_start",
-        "补交历史训练日志" if history else "编写训练日志",
-        day_form=form if selecting_history else None,
+        "编写训练日志",
         completion_required=LOG_COMPLETION_REQUIRED if completion_required else "",
         completion_url=completion_url,
         existing=existing,
@@ -632,7 +618,7 @@ def draft_page(request, pk=None, *, draft=None):
     return page(
         request,
         "log_ai_draft",
-        "补交历史训练日志" if draft.training_date < timezone.localdate() else "编写训练日志",
+        "编写训练日志",
         note_available=note_available,
         reset_note=reset_note or upgrade_note_images,
         upgrade_note_images=upgrade_note_images and not reset_note,

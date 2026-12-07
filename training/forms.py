@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-from datetime import timedelta
-
 from django import forms
 from django.utils import timezone
-from django.utils.html import format_html
 from django.contrib.auth import get_user_model
 from django.db import models, transaction
 from django.urls import reverse
 
-from core.uploads import TRAINING_LOG_UPLOAD_SPEC
+from core.uploads import TRAINING_LOG_TEMPLATE_UPLOAD_SPEC, TRAINING_LOG_UPLOAD_SPEC
 from core.utils.forms import StyledFormMixin
 from standards.forms import DefaultSkillProjectFormMixin
 from standards.models import Skill, SkillProject, SkillTreeVersion, TechnicalDomain
@@ -44,8 +41,8 @@ class TrainingLogTemplateForm(StyledFormMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["file"].widget.attrs.update(TRAINING_LOG_UPLOAD_SPEC.widget_attrs())
-        self.fields["file"].help_text = TRAINING_LOG_UPLOAD_SPEC.help_text("上传日志模板")
+        self.fields["file"].widget.attrs.update(TRAINING_LOG_TEMPLATE_UPLOAD_SPEC.widget_attrs())
+        self.fields["file"].help_text = TRAINING_LOG_TEMPLATE_UPLOAD_SPEC.help_text("上传日志模板")
         # 替换是可选操作，不允许清空必需文件。
         self.fields["file"].widget = forms.FileInput(attrs=self.fields["file"].widget.attrs)
 
@@ -528,7 +525,6 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         self.author = kwargs.pop("author", None)
-        self.backfill = kwargs.pop("backfill", False)
         self.fixed_day = kwargs.pop("fixed_day", None)
         simplified_upload = kwargs.pop("simplified_upload", False)
         super().__init__(*args, **kwargs)
@@ -539,52 +535,25 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
             self.author = self.instance.author
         elif self.author:
             self.instance.author = self.author
-            default_cycle = (
-                TrainingCycle.objects.filter(members__user=self.author, members__is_current=True,
-                                             status=TrainingCycle.Status.ACTIVE).first()
-            )
-            if not self.backfill:
-                self.current_cycle = default_cycle
-                self.initial["training_cycle"] = default_cycle.pk if default_cycle else None
-                self.fields["training_cycle"].disabled = True
-                self.fields["training_cycle"].widget = forms.HiddenInput()
-                self.fields["training_cycle"].label = "当前周期"
-                self.fields["training_cycle"].queryset = TrainingCycle.objects.filter(
-                    pk=default_cycle.pk if default_cycle else None
-                )
-                self.fields["training_cycle"].empty_label = "未设置有效的当前周期，请联系管理员"
-                self.fields["training_cycle"].help_text = "当前周期由管理员设置；其他周期的日志请使用历史补交入口。"
-            else:
-                self.fields["training_cycle"].empty_label = "请选择训练周期"
-                self.fields["training_cycle"].queryset = TrainingCycle.objects.filter(
-                    members__user=self.author,
-                    status__in=[TrainingCycle.Status.ACTIVE, TrainingCycle.Status.COMPLETED],
-                )
+        today = timezone.localdate()
         if self.instance.pk:
-            self.fields["training_cycle"].disabled = True
-            self.fields["training_cycle"].widget = forms.HiddenInput()
             self.current_cycle = self.instance.training_cycle
-        if not self.instance.pk and not self.backfill:
-            self.initial["training_date"] = timezone.localdate()
+        else:
+            if self.fixed_day:
+                self.current_cycle, day = self.fixed_day
+            else:
+                self.current_cycle = TrainingCycle.objects.filter(
+                    members__user=self.author, members__is_current=True, status=TrainingCycle.Status.ACTIVE,
+                ).first() if self.author else None
+                day = today
+            cycle_id = self.current_cycle.pk if self.current_cycle else None
+            self.initial.update(training_cycle=cycle_id, training_date=day)
+            self.fields["training_cycle"].queryset = TrainingCycle.objects.filter(pk=cycle_id)
             self.fields["training_date"].disabled = True
-            self.fields["training_date"].help_text = format_html(
-                '只能提交当天训练日志；历史日志请使用<a class="link link-primary" href="{}">补交入口</a>。',
-                reverse("training:log_backfill"),
-            )
-        elif not self.instance.pk:
-            self.initial["training_date"] = timezone.localdate() - timedelta(days=1)
-        if self.fixed_day:
-            cycle, day = self.fixed_day
-            self.current_cycle = cycle
-            self.initial.update(training_cycle=cycle.pk, training_date=day)
-            self.fields["training_cycle"].queryset = self.fields["training_cycle"].queryset.filter(pk=cycle.pk)
-            self.fields["training_cycle"].disabled = True
-            self.fields["training_cycle"].widget = forms.HiddenInput()
-            self.fields["training_date"].disabled = True
-            self.fields["training_date"].help_text = ""
+        self.fields["training_cycle"].disabled = True
+        self.fields["training_cycle"].widget = forms.HiddenInput()
         self.fields["document"].widget.attrs.update(TRAINING_LOG_UPLOAD_SPEC.widget_attrs())
-        latest_date = timezone.localdate() - timedelta(days=1) if self.backfill and not self.instance.pk else timezone.localdate()
-        self.fields["training_date"].widget.attrs["max"] = latest_date.isoformat()
+        self.fields["training_date"].widget.attrs["max"] = today.isoformat()
         self.fields["document"].help_text = TRAINING_LOG_UPLOAD_SPEC.help_text("上传日志文件")
         self.fields["document"].required = not self.instance.pk
         if self.instance.pk and self.instance.document:
@@ -604,13 +573,13 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
         cleaned = super().clean()
         cycle = cleaned.get("training_cycle")
         training_date = cleaned.get("training_date")
-        if not self.instance.pk and not self.backfill and not cycle:
+        if not self.instance.pk and not cycle:
             self.add_error(None, "未设置有效的当前周期，请联系管理员。")
         if cycle and training_date and self.author:
             if not self.instance.pk:
                 try:
                     validate_new_log(TrainingLog(training_cycle=cycle, author=self.author, training_date=training_date),
-                                     backfill=self.backfill)
+                                     backfill=training_date < timezone.localdate())
                     from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending
 
                     if log_completion_pending(self.author, cycle.pk, training_date):
@@ -654,5 +623,6 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
         if self.author and not log.author_id:
             log.author = self.author
         if commit:
-            save_training_log(log, self.cleaned_data.get("executions", ()), backfill=self.backfill)
+            save_training_log(log, self.cleaned_data.get("executions", ()),
+                              backfill=log.training_date < timezone.localdate())
         return log

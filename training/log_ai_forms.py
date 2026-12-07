@@ -1,8 +1,5 @@
-from datetime import timedelta
-
 from django import forms
 from django.core.exceptions import ValidationError
-from django.utils import timezone
 from django.utils.functional import cached_property
 
 from ai.catalog import configurable_presets, matching_option, provider_catalog
@@ -12,39 +9,23 @@ from ai.services import usable_models
 from core.forms import MultipleFileField
 from core.utils.forms import StyledFormMixin
 
-from .daily_progress import available_cycles, validate_training_day
+from .daily_progress import validate_training_day
 from .log_references import IMAGE_SPEC
 from .log_sources import FIELDS, FIELD_LIMIT, editor_body, editor_fields
 from .log_web_references import MAX_LINKS
-from .models import TrainingLogPrompt
+from .models import TrainingCycle, TrainingLogPrompt
 
 
 class TrainingDayForm(StyledFormMixin, forms.Form):
-    training_date = forms.DateField(
-        label="训练日期", widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date", "aria-label": "训练日期"}),
-    )
-    cycle = forms.ModelChoiceField(
-        label="训练周期", queryset=None, empty_label="请选择训练周期",
-        widget=forms.Select(attrs={"aria-label": "训练周期"}),
-    )
+    training_date = forms.DateField(label="训练日期")
+    cycle = forms.ModelChoiceField(label="训练周期", queryset=None)
 
-    def __init__(self, *args, user, history=False, **kwargs):
+    def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = user
-        today = timezone.localdate()
-        field = self.fields["training_date"]
-        default_day = today - timedelta(days=1) if history else today
-        field.widget.attrs["max"] = default_day.isoformat()
-        if not self.is_bound:
-            self.initial["training_date"] = default_day
-        try:
-            day = field.to_python(self.data.get(self.add_prefix("training_date"))) or default_day
-        except ValidationError:
-            day = default_day
-        self.fields["cycle"].queryset = available_cycles(user, today - timedelta(days=1))
-        eligible = available_cycles(user, day)
-        if not self.is_bound and eligible.count() == 1:
-            self.initial["cycle"] = eligible.first().pk
+        self.fields["cycle"].queryset = TrainingCycle.objects.filter(
+            members__user=user, status__in=[TrainingCycle.Status.ACTIVE, TrainingCycle.Status.COMPLETED],
+        )
 
     def clean(self):
         data = super().clean()

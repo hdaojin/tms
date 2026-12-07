@@ -5,7 +5,7 @@ from django.db.models import Exists, OuterRef, Prefetch
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import TaskExecution, TrainingCycle, TrainingCycleMember, TrainingLog, TrainingProgress, TrainingTask
+from .models import TaskExecution, TrainingCycleMember, TrainingLog, TrainingProgress, TrainingTask
 from .services import validate_new_log
 
 
@@ -17,17 +17,6 @@ def validate_training_day(user, cycle, day):
         TrainingLog(author=user, training_cycle=cycle, training_date=day), backfill=day < timezone.localdate()
     )
     return member
-
-
-def available_cycles(user, day):
-    members = TrainingCycleMember.objects.filter(user=user)
-    if day == timezone.localdate():
-        members = members.filter(is_current=True, training_cycle__status=TrainingCycle.Status.ACTIVE)
-    else:
-        members = members.filter(
-            training_cycle__status__in=[TrainingCycle.Status.ACTIVE, TrainingCycle.Status.COMPLETED]
-        )
-    return TrainingCycle.objects.filter(pk__in=members.values("training_cycle_id"))
 
 
 def scheduled_tasks(cycle, day):
@@ -265,14 +254,11 @@ def save_day(user, cycle, day, fingerprint, entries, *, problems, images, issues
 
 def training_day_url(view, cycle, day):
     query = {"cycle": cycle, "training_date": day.isoformat()}
-    if view == "training:log_ai_start" and day < timezone.localdate():
-        query["history"] = 1
     return f"{reverse(view)}?{urlencode(query)}"
 
 
 def training_upload_url(cycle, day):
-    view = "training:log_backfill" if day < timezone.localdate() else "training:log_create"
-    return training_day_url(view, cycle, day)
+    return training_day_url("training:log_create", cycle, day)
 
 
 def log_completion_url(user, cycle, day, *, resume):

@@ -976,17 +976,8 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
     model = TrainingLog
     form_class = TrainingLogForm
     template_name = "training/log_form.html"
-    title = "上传当天训练日志"
+    title = "上传训练日志"
     permission_required = "training.add_traininglog"
-    backfill = False
-
-    def get_form(self, form_class=None):
-        from .log_template_views import configure_log_template_form
-
-        form = super().get_form(form_class)
-        if not self.object and not form.fixed_day:
-            configure_log_template_form(form, backfill=self.backfill)
-        return form
 
     def get_context_data(self, **kwargs):
         from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending, log_completion_url
@@ -1009,8 +1000,10 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
                     completion_required=LOG_COMPLETION_REQUIRED, hide_upload_form=not form.is_bound,
                     completion_url=with_log_return(url, self.request) if url else "",
                 )
-            context.update(log_template_context(self.request.user, form["training_cycle"].value(),
-                                                backfill=self.backfill))
+            context.update(log_template_context(
+                self.request.user, form.current_cycle.pk if form.current_cycle else None,
+                backfill=bool(form.fixed_day and form.fixed_day[1] < today),
+            ))
             context["show_log_templates"] = True
             if form.fixed_day:
                 context["training_return_url"] = (
@@ -1033,7 +1026,6 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["author"] = self.request.user
-        kwargs["backfill"] = self.backfill
         kwargs["simplified_upload"] = self.object is None
         if self.object is None and ("cycle" in self.request.GET or "training_date" in self.request.GET):
             from .log_ai_forms import TrainingDayForm
@@ -1041,10 +1033,7 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
             selection = TrainingDayForm(self.request.GET, user=self.request.user)
             if not selection.is_valid():
                 raise Http404("无效的训练日志日期或周期。")
-            cycle, day = selection.cleaned_data["cycle"], selection.cleaned_data["training_date"]
-            if self.backfill != (day < timezone.localdate()):
-                raise Http404("所选日期不适用于此上传入口。")
-            kwargs["fixed_day"] = (cycle, day)
+            kwargs["fixed_day"] = (selection.cleaned_data["cycle"], selection.cleaned_data["training_date"])
         return kwargs
 
     def get_success_url(self):
@@ -1056,11 +1045,6 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
         except ValidationError as exc:
             form.add_error(None, exc)
             return self.form_invalid(form)
-
-
-class TrainingLogBackfillView(TrainingLogCreateView):
-    title = "补交历史训练日志"
-    backfill = True
 
 
 class TrainingLogUpdateView(TrainingLogCreateView, UpdateView):
