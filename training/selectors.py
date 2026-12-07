@@ -9,7 +9,7 @@ from django.utils import timezone
 from accounts.services.users import annotate_identity_labels, get_user_display_name, user_name_search_ids
 from standards.selectors import scoped_domains_for
 
-from .models import TaskExecution, TrainingLog, TrainingPlan, TrainingScheduleSlot, TrainingTask
+from .models import TaskExecution, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingScheduleSlot, TrainingTask
 
 
 CLOSED_LOG_PLAN_STATUSES = (TrainingPlan.Status.COMPLETED, TrainingPlan.Status.ARCHIVED)
@@ -73,12 +73,15 @@ def training_log_statistics_plans_for(user):
 def training_log_list_plans_for(user, today):
     if not user.has_perm("training.view_traininglog"):
         return TrainingPlan.objects.none()
+    if user.is_superuser:
+        return TrainingPlan.objects.filter(
+            Q(published_at__isnull=False) | Q(logs_locked=True) | Q(training_logs__isnull=False),
+        ).distinct().select_related("training_cycle__skill_project")
     plans = log_reporting_plans(today).select_related("training_cycle__skill_project")
     if user.has_perm("training.view_all_traininglog"):
         return plans
     own_logs = TrainingLog.objects.filter(
-        author=user, training_cycle_id=OuterRef("training_cycle_id"),
-        training_date__range=(OuterRef("start_date"), OuterRef("end_date")),
+        author=user, training_plan_id=OuterRef("pk"),
     )
     return plans.filter(_log_plan_participation(user, plans) | Exists(own_logs))
 
@@ -150,13 +153,36 @@ def _daily_competitors(plan, dates, *, include_backfill=True, include_departures
     return rosters
 
 
-def training_log_stat_slots(plan, start, end):
+def training_log_stat_slots(plan, start, end, *, include_early=False):
     from .scheduling import ACTIVE_KINDS
 
-    return TrainingScheduleSlot.objects.filter(
+    slots = TrainingScheduleSlot.objects.filter(
         day__training_plan=plan, day__date__range=(start, end), day__schedule_published_at__isnull=False,
         kind__in=ACTIVE_KINDS, is_configured=True,
-    ).exclude(period=TrainingScheduleSlot.Period.EARLY)
+    )
+    return slots if include_early else slots.exclude(period=TrainingScheduleSlot.Period.EARLY)
+
+
+def log_submission_days_for(user, plan, start, end):
+    from .participation import competitors_for_date
+
+    today = timezone.localdate()
+    start, end = max(start, plan.start_date), min(end, plan.end_date, today)
+    if not plan.published_at or start > end:
+        return set()
+    role = plan.training_cycle.members.filter(user=user).values_list("role", flat=True).first()
+    slots = training_log_stat_slots(plan, start, end, include_early=True)
+    if role == TrainingCycleMember.Role.COACH:
+        return set(slots.filter(coaches=user).values_list("day__date", flat=True))
+    if role != TrainingCycleMember.Role.COMPETITOR:
+        return set()
+    days = set(slots.values_list("day__date", flat=True))
+    historical_days = sorted(days - {today})
+    rosters = _daily_competitors(plan, historical_days, include_backfill=False) if historical_days else {}
+    eligible = {day for day, (roster, _) in rosters.items() if user.pk in roster}
+    if today in days and user.pk in competitors_for_date(plan, today):
+        eligible.add(today)
+    return eligible
 
 
 def training_log_daily_rosters(plan, start, end, *, include_departures=True, include_adjustments=True):
@@ -216,7 +242,7 @@ def training_log_submission_statistics(user, *, plan, q="", date_from=None, date
     logs = {
         (day, pk): log_id
         for day, pk, log_id in training_logs_visible_to(user).filter(
-            training_cycle_id=plan.training_cycle_id, training_date__in=dates, author_id__in=people,
+            training_plan=plan, training_date__in=dates, author_id__in=people,
         ).values_list("training_date", "author_id", "pk")
     }
     possible_competitors = set()
@@ -352,7 +378,7 @@ def training_logs_visible_to(user, queryset=None):
 
 def training_logs_changeable_by(user, queryset=None):
     queryset = queryset if queryset is not None else TrainingLog.objects.all()
-    queryset = queryset.filter(online_document={})
+    queryset = queryset.filter(online_document={}).exclude(training_plan__logs_locked=True)
     if user.has_perm("training.change_all_traininglog") or user.is_superuser:
         return queryset
     return queryset.filter(author=user)
@@ -360,22 +386,15 @@ def training_logs_changeable_by(user, queryset=None):
 
 def training_logs_deletable_by(user, queryset=None):
     queryset = queryset if queryset is not None else TrainingLog.objects.all()
-    if not user.has_perms(("training.view_traininglog", "training.delete_traininglog")):
+    if not user.has_perm("training.view_traininglog"):
         return queryset.none()
+    queryset = queryset.exclude(training_plan__logs_locked=True)
     if user.is_superuser:
         return queryset
-    if not user.has_perm("training.delete_all_traininglog"):
+    if not user.has_perms(("training.delete_traininglog", "training.delete_all_traininglog", "training.view_all_traininglog")):
         queryset = queryset.filter(author=user)
-    today = timezone.localdate()
-    matches_log = Q(
-        training_cycle_id=OuterRef("training_cycle_id"),
-        start_date__lte=OuterRef("training_date"), end_date__gte=OuterRef("training_date"),
-    )
-    ongoing = ongoing_log_plans(today)
-    current = log_reporting_plans(today).filter(matches_log, ongoing)
-    historical = TrainingPlan.objects.filter(
-        matches_log, Q(published_at__isnull=False) | Q(status__in=CLOSED_LOG_PLAN_STATUSES),
-    ).exclude(ongoing)
-    return training_logs_visible_to(user, queryset).filter(
-        Exists(current), ~Exists(historical), training_date__lte=today,
-    )
+    else:
+        today = timezone.localdate()
+        current = log_reporting_plans(today).filter(ongoing_log_plans(today))
+        queryset = queryset.filter(Q(author=user) | Q(training_plan__in=current))
+    return queryset

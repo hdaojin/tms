@@ -180,7 +180,7 @@ class CycleMemberTests(TrainingFixtureMixin, TestCase):
     @patch("django.utils.timezone.localdate", return_value=date(2026, 1, 2))
     def test_service_rechecks_status_after_form_validation(self, mock_today):
         form = TrainingLogForm(self.data(), {"document": SimpleUploadedFile("log.pdf", b"%PDF-1.4\ntraining")},
-                               author=self.user)
+                               author=self.user, plan=self.published_log_plan(self.cycle1, mock_today.return_value, self.user))
         self.assertTrue(form.is_valid(), form.errors)
         self.cycle1.status = TrainingCycle.Status.COMPLETED
         self.cycle1.save()
@@ -196,7 +196,8 @@ class CycleMemberTests(TrainingFixtureMixin, TestCase):
     @patch("django.utils.timezone.localdate", return_value=date(2026, 1, 2))
     def test_daily_ignores_forged_cycle_and_service_rechecks(self, mock_today):
         form = TrainingLogForm(self.data(training_cycle=self.cycle2.pk),
-                               {"document": SimpleUploadedFile("log.pdf", b"%PDF-1.4\ntraining")}, author=self.user)
+                               {"document": SimpleUploadedFile("log.pdf", b"%PDF-1.4\ntraining")}, author=self.user,
+                               plan=self.published_log_plan(self.cycle1, mock_today.return_value, self.user))
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.save().training_cycle_id, self.cycle1.pk)
         self.other.is_current = True
@@ -210,7 +211,8 @@ class CycleMemberTests(TrainingFixtureMixin, TestCase):
         day = date(2026, 1, 2)
         self.cycle2.status = TrainingCycle.Status.COMPLETED
         self.cycle2.save()
-        url = training_upload_url(self.cycle2.pk, day)
+        plan = self.published_log_plan(self.cycle2, day, self.user)
+        url = training_upload_url(self.cycle2.pk, day, plan_id=plan.pk)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.user.user_permissions.add(Permission.objects.get(
             content_type__app_label="training", codename="add_traininglog",
@@ -223,12 +225,12 @@ class CycleMemberTests(TrainingFixtureMixin, TestCase):
         self.assertEqual((log.training_cycle, log.training_date, log.is_backfill), (self.cycle2, day, True))
         self.member.refresh_from_db()
         self.assertTrue(self.member.is_current)
-        self.assertEqual(self.client.get(training_upload_url(self.cycle2.pk, date(2026, 2, 1))).status_code, 404)
+        self.assertEqual(self.client.get(training_upload_url(self.cycle2.pk, date(2026, 2, 1), plan_id=plan.pk)).status_code, 404)
         self.cycle2.status = TrainingCycle.Status.ARCHIVED
         self.cycle2.save()
         self.assertEqual(self.client.get(url).status_code, 404)
         unjoined = self.active_cycle("UNJOINED")
-        self.assertEqual(self.client.get(training_upload_url(unjoined.pk, day)).status_code, 404)
+        self.assertEqual(self.client.get(training_upload_url(unjoined.pk, day, plan_id=plan.pk)).status_code, 404)
 
     def test_missing_or_completed_current_blocks_creation_without_fallback(self):
         self.cycle1.status = TrainingCycle.Status.COMPLETED

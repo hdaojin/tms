@@ -77,6 +77,8 @@ def training_upload_path(instance, filename):
         )
     if isinstance(instance, TrainingPlan):
         return str(Path("plans", instance.training_cycle.code, Path(filename).name))
+    if instance.training_plan_id:
+        return str(Path("logs", instance.training_cycle.code, str(instance.training_plan_id), f"{instance.training_date:%Y/%m}", Path(filename).name))
     return str(Path("logs", instance.training_cycle.code, f"{instance.training_date:%Y/%m}", Path(filename).name))
 
 
@@ -341,6 +343,7 @@ class TrainingCycleMember(models.Model):
 
 
 class TrainingPlan(models.Model):
+    logs_locked = models.BooleanField("训练日志已归档锁定", default=False, editable=False)
     TIME_FIELDS = tuple(f"{period}_{edge}" for period in ("early", "morning", "afternoon", "evening") for edge in ("start", "end"))
     class Status(models.TextChoices):
         DRAFT = "draft", "草稿"
@@ -1018,6 +1021,9 @@ class TaskExecutionAttachment(models.Model):
 
 
 class TrainingLog(TimestampedModel):
+    training_plan = models.ForeignKey(
+        TrainingPlan, on_delete=models.PROTECT, related_name="training_logs", verbose_name="训练计划", null=True, blank=True,
+    )
     online_document = models.JSONField("在线日志快照", default=dict, blank=True, editable=False)
     canonical_filename = models.CharField("归档文件名", max_length=255, null=True, blank=True, editable=False)
     training_cycle = models.ForeignKey(
@@ -1046,10 +1052,16 @@ class TrainingLog(TimestampedModel):
         ordering = ["-training_date", "-created_at"]
         constraints = [
             models.UniqueConstraint(
-                fields=["training_cycle", "author", "training_date"], name="uniq_traininglog_cycle_author_date"
+                fields=["training_plan", "author", "training_date"], name="uniq_traininglog_plan_author_date"
             ),
             models.UniqueConstraint(
-                fields=["training_cycle", "canonical_filename"], name="uniq_traininglog_cycle_filename"
+                fields=["training_cycle", "author", "training_date"], condition=models.Q(training_plan__isnull=True),
+                name="uniq_traininglog_cycle_author_date",
+            ),
+            models.UniqueConstraint(fields=["training_plan", "canonical_filename"], name="uniq_traininglog_plan_filename"),
+            models.UniqueConstraint(
+                fields=["training_cycle", "canonical_filename"], condition=models.Q(training_plan__isnull=True),
+                name="uniq_traininglog_cycle_filename",
             ),
         ]
         permissions = [
@@ -1293,6 +1305,8 @@ class TrainingLogExecution(models.Model):
             raise ValidationError({"task_execution": "训练日志只能关联作者本人的任务执行。"})
         if execution.training_task.training_plan.training_cycle_id != log.training_cycle_id:
             raise ValidationError({"task_execution": "任务执行必须属于训练日志对应周期。"})
+        if log.training_plan_id and execution.training_task.training_plan_id != log.training_plan_id:
+            raise ValidationError({"task_execution": "任务执行必须属于训练日志对应计划。"})
         planned = execution.training_task.planned_date
         started = timezone.localtime(execution.started_at).date() if execution.started_at else None
         completed = timezone.localtime(execution.completed_at).date() if execution.completed_at else None
@@ -1339,6 +1353,9 @@ class TrainingLogPrompt(TimestampedModel):
 
 
 class TrainingLogDraft(TimestampedModel):
+    training_plan = models.ForeignKey(
+        TrainingPlan, on_delete=models.PROTECT, related_name="training_log_drafts", verbose_name="训练计划", null=True, blank=True,
+    )
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name="作者")
     cycle = models.ForeignKey(TrainingCycle, on_delete=models.CASCADE, verbose_name="训练周期")
     training_date = models.DateField("训练日期")
@@ -1354,7 +1371,11 @@ class TrainingLogDraft(TimestampedModel):
     class Meta:
         verbose_name = verbose_name_plural = "训练日志草稿"
         constraints = [
-            models.UniqueConstraint(fields=["author", "cycle", "training_date"], name="uniq_training_log_draft_day"),
+            models.UniqueConstraint(fields=["author", "training_plan", "training_date"], name="uniq_training_log_draft_plan_day"),
+            models.UniqueConstraint(
+                fields=["author", "cycle", "training_date"], condition=models.Q(training_plan__isnull=True),
+                name="uniq_training_log_draft_day",
+            ),
         ]
 
 

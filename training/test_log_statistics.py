@@ -79,7 +79,8 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
             self.user.__dict__.pop(key, None)
 
     def log(self, user, day, **kwargs):
-        return TrainingLog.objects.create(training_cycle=self.cycle_obj, author=user, training_date=day, **kwargs)
+        return TrainingLog.objects.create(training_cycle=self.cycle_obj, author=user, training_date=day,
+                                          **({"training_plan": self.plan} | kwargs))
 
     def stats(self, **kwargs):
         return training_log_submission_statistics(self.user, plan=self.plan, **kwargs)
@@ -113,7 +114,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.grant("view_all_traininglog", "add_traininglog", "view_taskexecution", "view_trainingprogress")
         response = self.client.get(self.url, {"plan": self.plan.pk, "date_from": self.first.isoformat(),
                                               "date_to": self.first.isoformat()})
-        url = training_day_url("training:log_ai_start", self.cycle_obj.pk, self.first)
+        url = training_day_url("training:log_ai_start", self.cycle_obj.pk, self.first, plan_id=self.plan.pk)
         links = BeautifulSoup(response.content, "html.parser").find_all("a", string="补交训练日志")
         self.assertEqual(len(links), 1)
         self.assertTrue(links[0]["href"].startswith(f"{url}&"))
@@ -229,7 +230,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
                 status=TrainingTask.Status.PUBLISHED, created_by=self.user,
             )
             task.executions.create(user=person)
-            self.log(person, self.first)
+            self.log(person, self.first, training_plan=legacy)
         row = self.client.get(self.url, {"plan": legacy.pk}).context["rows"][0]
         self.assertEqual([person["name"] for person in row["submitted_competitors"]], ["张三"])
 
@@ -252,7 +253,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         schedule = legacy.schedule_days.create(date=self.first, schedule_published_at=timezone.now())
         slot = schedule.slots.create(period="morning", kind="general")
         slot.coaches.add(self.coach)
-        self.log(self.user, self.first)
+        self.log(self.user, self.first, training_plan=legacy)
         response = self.client.get(self.url, {"plan": legacy.pk})
         self.assertContains(response, "名单不完整，无法核定")
         row = response.context["rows"][0]
@@ -300,7 +301,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
             return self.client.get(self.url, {"plan": legacy.pk}).context["rows"][0]
 
         self.assertEqual(row()["unsubmitted_competitors"], ["王五"])
-        self.log(self.student, self.first)
+        self.log(self.student, self.first, training_plan=legacy)
         self.assertEqual([person["name"] for person in row()["submitted_competitors"]], ["王五"])
         self.assertEqual(row()["unsubmitted_competitors"], [])
         self.assertContains(self.client.post(url, data), "已补录的训练日")
@@ -345,7 +346,7 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.assertContains(response, "没有需要补录名单的训练日")
         self.assertFalse(legacy.change_records.filter(action=CONFIRMED).exists())
 
-    def test_same_log_counts_for_each_role_and_each_matching_plan(self):
+    def test_same_log_counts_for_each_role_only_in_its_bound_plan(self):
         self.grant("view_all_traininglog")
         self.day(self.first, self.user, self.coach, period=TrainingScheduleSlot.Period.AFTERNOON)
         overlap = self.make_plan("重叠计划")
@@ -365,7 +366,10 @@ class TrainingLogStatisticsTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(person["count"], 2)
         self.assertEqual(person["expected"], 3)
         self.assertEqual(person["required_submitted"], 2)
-        self.assertEqual(training_log_submission_statistics(self.user, plan=overlap)["people"][0]["count"], 1)
+        self.assertEqual(training_log_submission_statistics(self.user, plan=overlap)["people"][0]["count"], 0)
+        separate = self.log(self.user, self.first, training_plan=overlap)
+        overlap_rows = training_log_submission_statistics(self.user, plan=overlap)["rows"]
+        self.assertEqual(overlap_rows[0]["submitted_competitors"][0]["log_id"], separate.pk)
 
     def test_filters_share_scope_in_summary_and_daily_table(self):
         self.grant("view_all_traininglog")

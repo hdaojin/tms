@@ -13,7 +13,8 @@ from .daily_progress import validate_training_day
 from .log_references import IMAGE_SPEC
 from .log_sources import FIELDS, FIELD_LIMIT, editor_body, editor_fields
 from .log_web_references import MAX_LINKS
-from .models import TrainingCycle, TrainingLogPrompt
+from .models import TrainingCycle, TrainingLogPrompt, TrainingPlan
+from .services import validate_log_plan
 
 
 class TrainingDayForm(StyledFormMixin, forms.Form):
@@ -32,6 +33,19 @@ class TrainingDayForm(StyledFormMixin, forms.Form):
         cycle, day = data.get("cycle"), data.get("training_date")
         if cycle and day and not self.errors:
             validate_training_day(self.user, cycle, day)
+        return data
+
+
+class LogDayForm(TrainingDayForm):
+    plan = forms.ModelChoiceField(label="训练计划", queryset=TrainingPlan.objects.select_related("training_cycle"))
+
+    def clean(self):
+        data = super().clean()
+        if not self.errors:
+            plan = data["plan"]
+            if plan.training_cycle_id != data["cycle"].pk:
+                raise ValidationError("训练计划与训练周期不一致。")
+            validate_log_plan(plan, self.user, data["training_date"], writing=False)
         return data
 
 

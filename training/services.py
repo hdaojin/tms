@@ -3,6 +3,7 @@ from __future__ import annotations
 import zipfile
 from io import BytesIO
 from pathlib import PurePosixPath
+from shutil import copyfileobj
 
 from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
@@ -11,7 +12,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import (
-    TaskExecution, TrainingCycle, TrainingCycleMember, TrainingCycleSkillTreeVersion, TrainingLog,
+    TaskExecution, TrainingCycle, TrainingCycleMember, TrainingCycleSkillTreeVersion, TrainingLog, TrainingPlan,
     TrainingScheduleSlot, TrainingTask, TrainingTaskDomain,
 )
 from .log_files import DUPLICATE_LOG_MESSAGE, build_log_filename
@@ -108,6 +109,17 @@ def validate_new_log(log, *, backfill=False):
         raise ValidationError("训练日期必须位于训练周期日期范围内。")
 
 
+def validate_log_plan(plan, author, day, *, writing=True):
+    from .selectors import log_submission_days_for
+
+    if not plan or not plan.published_at or not plan.start_date <= day <= plan.end_date:
+        raise ValidationError("请选择训练日期对应的已发布训练计划。")
+    if writing and plan.logs_locked:
+        raise ValidationError("该计划的训练日志已归档锁定。")
+    if day not in log_submission_days_for(author, plan, day, day):
+        raise ValidationError("只有当天参加计划的选手或负责教练可以提交训练日志。")
+
+
 def save_training_log(log, executions, *, backfill=False, finalize=None):
     """先预留数据库唯一键，再保存文件；失败时清理本次新增文件。"""
     if not log.pk and not log.document:
@@ -122,24 +134,36 @@ def save_training_log(log, executions, *, backfill=False, finalize=None):
             log.clean()
             if not log.pk:
                 get_user_model().objects.select_for_update().get(pk=log.author_id)
+            previous = TrainingLog.objects.select_for_update().get(pk=log.pk) if log.pk else None
+            plan = TrainingPlan.objects.select_for_update().filter(pk=log.training_plan_id).first()
+            if plan and (plan.logs_locked or plan.training_cycle_id != log.training_cycle_id):
+                raise ValidationError("计划已归档锁定，或训练计划与日志周期不一致。")
+            if not log.pk:
                 validate_new_log(log, backfill=backfill)
+                validate_log_plan(plan, log.author, log.training_date)
                 from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending
 
-                if log_completion_pending(log.author, log.training_cycle_id, log.training_date):
+                if log_completion_pending(log.author, log.training_cycle_id, log.training_date, plan_id=plan.pk):
                     raise ValidationError(LOG_COMPLETION_REQUIRED)
                 log.is_backfill = backfill
             if log.pk:
-                previous = TrainingLog.objects.select_for_update().get(pk=log.pk)
                 if previous.online_document:
                     raise ValidationError("已提交的在线日志已归档，不能修改。")
-                if previous.training_cycle_id != log.training_cycle_id:
-                    raise ValidationError("已有日志不可修改训练周期。")
+                if previous.training_cycle_id != log.training_cycle_id or previous.training_plan_id != log.training_plan_id:
+                    raise ValidationError("已有日志不可修改训练周期或计划。")
+                if plan and previous.training_date != log.training_date:
+                    raise ValidationError("已有计划日志不可修改训练日期。")
                 if previous.document and (
                     upload or previous.document.name != log.document.name
                     or previous.training_cycle_id != log.training_cycle_id
                     or previous.training_date != log.training_date
                 ):
                     raise ValidationError("已有日志文件，如需修改请先删除日志后重新上传。")
+            execution_ids = {execution.pk if isinstance(execution, TaskExecution) else execution for execution in executions}
+            if plan and execution_ids and TaskExecution.objects.filter(
+                pk__in=execution_ids, training_task__training_plan=plan, user_id=log.author_id,
+            ).count() != len(execution_ids):
+                raise ValidationError("任务执行必须属于日志作者和对应的训练计划。")
             if upload:
                 log.canonical_filename = build_log_filename(log, upload.name)
                 log.document = None
@@ -148,7 +172,7 @@ def save_training_log(log, executions, *, backfill=False, finalize=None):
                 log.document.save(log.canonical_filename, upload, save=False)
                 saved_name = log.document.name
                 log.save(update_fields=["document", "updated_at"])
-            log.executions.set(executions)
+            log.executions.set(execution_ids)
             if finalize is not None:
                 finalize(log)
     except Exception as exc:
@@ -233,14 +257,14 @@ def build_log_summary_context(user, cycle, date):
     return {"date": date, "cycle": cycle, "executions": executions}
 
 
-def build_training_log_archive(queryset):
-    buffer = BytesIO()
+def write_training_log_archive(queryset, buffer):
     used_names = set()
     with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for log in queryset.select_related("training_cycle", "author"):
+        for log in queryset.select_related("training_cycle", "author__profile").iterator():
             if not log.document:
                 continue
-            user_label = getattr(log.author, "display_name", None) or log.author.get_username()
+            user_label = (log.author.display_name or "未填写姓名").replace("/", "_").replace("\\", "_").replace(":", "_")
+            user_label = user_label.strip(". ") or "未填写姓名"
             filename = PurePosixPath(log.document.name).name
             arcname = PurePosixPath(
                 f"{log.training_date:%Y-%m}",
@@ -254,7 +278,12 @@ def build_training_log_archive(queryset):
                 unique_name = str(arcname.with_name(f"{arcname.stem}-{suffix}{arcname.suffix}"))
                 suffix += 1
             used_names.add(unique_name)
-            with log.document.open("rb") as source:
-                archive.writestr(unique_name, source.read())
+            with log.document.open("rb") as source, archive.open(unique_name, "w", force_zip64=True) as entry:
+                copyfileobj(source, entry)
     buffer.seek(0)
+
+
+def build_training_log_archive(queryset):
+    buffer = BytesIO()
+    write_training_log_archive(queryset, buffer)
     return buffer.getvalue()

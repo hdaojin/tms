@@ -26,13 +26,15 @@ FIELDS = {
 FIELD_LIMIT = 8000
 
 
-def coach_references(cycle, day, task_coaches):
+def coach_references(cycle, day, task_coaches, *, plan=None):
     coach_ids = set().union(*task_coaches.values())
     logs = TrainingLog.objects.filter(
         training_cycle=cycle,
         training_date=day,
         author_id__in=cycle.members.filter(role=COACH, user_id__in=coach_ids).values("user_id"),
     ).exclude(online_document={}).order_by("pk")
+    if plan:
+        logs = logs.filter(training_plan=plan)
     snapshots, materials = [], []
     for log in logs:
         document = log.online_document
@@ -85,13 +87,15 @@ def progress_material(record):
     return {"完成内容": record.completed.strip()}
 
 
-def collect_sources(user, cycle, day):
+def collect_sources(user, cycle, day, *, plan=None):
     member = validate_training_day(user, cycle, day)
     required = ("training.view_taskexecution", "training.view_trainingprogress")
     if not user.has_perms(required):
         raise PermissionDenied
     executions = active_executions()
     tasks = scheduled_tasks(cycle, day)
+    if plan:
+        tasks = tasks.filter(training_plan=plan)
     if member.role == COACH:
         tasks = tasks.filter(schedule_slot__coaches=user)
     else:
@@ -213,7 +217,7 @@ def collect_sources(user, cycle, day):
 
     if not entries:
         missing.append("所选训练日没有符合条件的官方任务。")
-    audiences = "、".join(dict.fromkeys(task.training_plan.implementation_audience for task in tasks))
+    audiences = plan.implementation_audience if plan else "、".join(dict.fromkeys(task.training_plan.implementation_audience for task in tasks))
     header = {
         "heading": f"{cycle.name}{cycle.skill_project.name}{audiences}",
         "author": get_user_name(user),
@@ -240,7 +244,7 @@ def collect_sources(user, cycle, day):
     if goal_task_ids:
         source["goal_task_ids"] = goal_task_ids
     if member.role == STUDENT and task_coaches:
-        source["coach_logs"], excerpts = coach_references(cycle, day, task_coaches)
+        source["coach_logs"], excerpts = coach_references(cycle, day, task_coaches, plan=plan)
         if excerpts:
             materials.append({"教练日志技术参考": excerpts})
     return source, materials, list(dict.fromkeys(missing))

@@ -4,8 +4,8 @@
 {% block content %}
 <div class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-2">
-    <p>{{ draft.cycle.name }} · {{ draft.training_date|date:"Y-m-d" }} · {% if role == "coach" %}教练日志{% else %}选手日志{% endif %}</p>
-    <a class="btn btn-outline btn-sm" href="{{ upload_url }}">上传已写好的文件</a>
+    <p>{{ draft.training_plan.compact_title|default:draft.cycle.name }} · {{ draft.training_date|date:"Y-m-d" }} · {% if role == "coach" %}教练日志{% else %}选手日志{% endif %}</p>
+    {% if upload_url %}<a class="btn btn-outline btn-sm" href="{{ upload_url }}">上传已写好的文件</a>{% endif %}
   </div>
 
   <details class="collapse collapse-arrow border border-base-300 bg-base-100">
@@ -242,7 +242,7 @@
             <label class="label"><input class="checkbox" name="accept_changes" type="checkbox"> 已审阅并确认使用当前草稿</label>
           {% endif %}
           <div class="flex flex-wrap items-center gap-2">
-            <button class="btn btn-primary" name="action" value="submit" formnovalidate>提交日志并归档 PDF</button>
+            <button class="btn btn-primary" name="action" value="submit" formnovalidate {% if not draft.training_plan_id or draft.training_plan.logs_locked %}disabled{% endif %}>提交日志并归档 PDF</button>
           </div>
         </form>
       </div>

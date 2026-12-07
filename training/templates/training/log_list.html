@@ -1,19 +1,22 @@
 {% extends "common/table_page.html" %}
 {% load static %}
-{% block list_filters %}
-  {% if create_url_name %}
-    <div class="mb-3 flex flex-wrap justify-end gap-2">
-      {% if perms.training.view_taskexecution and perms.training.view_trainingprogress %}
-        <a class="btn btn-primary btn-sm" href="{% url 'training:log_ai_start' %}">编写训练日志</a>
-      {% endif %}
-      <a class="btn btn-outline btn-sm" href="{% url create_url_name %}">{{ create_label }}</a>
-    </div>
-  {% endif %}
-  {{ block.super }}
-{% endblock %}
 {% block list_results %}
   {% partialdef results inline %}
     {% if filter_form.errors %}<div class="alert alert-error mb-3" role="alert">{{ filter_form.errors }}</div>{% endif %}
+    {% if selected_log_plan %}
+      <div class="mb-3 flex flex-wrap items-center justify-end gap-2">
+        {% if request.user.is_superuser %}<span>{{ selected_log_plan.compact_title }}</span>{% endif %}
+        {% if selected_log_plan.logs_locked %}<span class="badge badge-neutral">日志已归档锁定</span>{% endif %}
+        {% if request.user.is_superuser %}
+          {% if selected_log_plan.published_at or selected_log_plan.logs_locked %}
+            <a class="btn btn-outline btn-sm" href="{% url 'training:log_plan_lock' selected_log_plan.pk %}">
+              {% if selected_log_plan.logs_locked %}解除归档锁定{% else %}归档锁定日志{% endif %}
+            </a>
+          {% endif %}
+          <a class="btn btn-outline btn-sm" href="{% url 'training:log_plan_download' selected_log_plan.pk %}">打包下载计划日志</a>
+        {% endif %}
+      </div>
+    {% endif %}
     {% if no_current_plan %}
       <div class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
         <p>暂无进行中的训练计划。</p>

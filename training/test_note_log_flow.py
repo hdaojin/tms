@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from notes.models import NoteRepo
 from PIL import Image
 
+from .daily_progress import training_day_url
 from .log_sources import COACH, editor_fields
 from .models import TrainingLog, TrainingLogDraft
 from .test_process_refactor import ProcessFixture
@@ -37,12 +38,12 @@ class TeachingNoteLogFlowTests(ProcessFixture, TestCase):
         self.cycle_obj.save()
         self.cycle_obj.members.filter(user=self.coach).update(is_current=True)
         self.client.force_login(self.coach)
-        self.start = reverse("training:log_ai_start")
+        self.start = training_day_url("training:log_ai_start", self.cycle_obj.pk, timezone.localdate(), plan_id=self.plan.pk)
 
     def import_form(self):
         page = self.client.get(self.start)
         self.assertContains(page, "从教学笔记生成")
-        candidates = self.client.get(f"{self.start}?note_candidates=1")
+        candidates = self.client.get(f"{self.start}&note_candidates=1")
         self.assertContains(candidates, "采用所选笔记区块")
         self.assertFalse(TrainingLogDraft.objects.exists())
         return {
@@ -87,7 +88,7 @@ class TeachingNoteLogFlowTests(ProcessFixture, TestCase):
         self.assertContains(page, "重新核对预览")
         draft = TrainingLogDraft.objects.get()
         self.assertEqual(draft.body, {})
-        candidates = self.client.get(f"{self.start}?note_candidates=1")
+        candidates = self.client.get(f"{self.start}&note_candidates=1")
         form["note_digest"] = candidates.context["note_digest"]
         self.client.post(self.start, form)
         self.coach.user_permissions.remove(Permission.objects.get(codename="view_noterepo"))

@@ -1,0 +1,24 @@
+{% extends "layouts/app.html" %}
+
+{% block content %}
+  <form method="post" class="card border border-base-300 bg-base-100 shadow-sm">
+    {% csrf_token %}
+    <div class="card-body">
+      <h2 class="card-title">{{ plan.compact_title }}</h2>
+      <p>{{ plan.start_date|date:"Y-m-d" }} 至 {{ plan.end_date|date:"Y-m-d" }} · {{ log_count }} 份正式日志</p>
+      {% if plan.logs_locked %}
+        <p>解锁后，作者可按权限补交、编辑或删除日志。</p>
+      {% else %}
+        <p>锁定后，所有人都无法上传、提交、编辑或删除该计划的正式日志。已有日志仍可查看和下载。</p>
+      {% endif %}
+      <div class="card-actions justify-end">
+        <a href="{{ return_url }}" class="btn btn-outline">取消</a>
+        {% if plan.logs_locked %}
+          <button class="btn btn-primary" name="action" value="unlock">确认解锁</button>
+        {% else %}
+          <button class="btn btn-primary" name="action" value="lock">确认归档锁定</button>
+        {% endif %}
+      </div>
+    </div>
+  </form>
+{% endblock %}

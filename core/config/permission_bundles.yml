@@ -86,7 +86,7 @@ bundles:
     permissions: [training.view_trainingplan, training.view_trainingtask, training.add_trainingtask, training.change_trainingtask, training.manage_plan_tasks]
   - code: training.maintain_own_logs
     name: 训练管理 | 维护本人训练日志
-    description: 查看、新增和修改本人训练日志，并可删除本人在进行中计划内的日志；新增仍需周期成员身份及当前周期。
+    description: 查看、新增和修改本人训练日志，并可删除本人未归档锁定的日志；提交仍须符合所选计划训练日的资格。
     permissions: [training.view_traininglog, training.add_traininglog, training.change_traininglog, training.delete_traininglog]
   - code: training.maintain_cycles
     name: 训练管理 | 维护全系统训练周期
@@ -106,11 +106,11 @@ bundles:
     permissions: [training.view_traininglog_statistics]
   - code: training.delete_own_logs
     name: 训练管理 | 删除本人日志
-    description: 删除本人在进行中计划内的训练日志及其文件。
+    description: 查看并删除本人未归档锁定的训练日志及其文件。
     permissions: [training.view_traininglog, training.delete_traininglog]
   - code: training.delete_all_logs
     name: 训练管理 | 删除全部日志
-    description: 查看全部人员的训练日志，删除范围限进行中计划内的日志及其文件。
+    description: 查看全部人员的训练日志，删除他人的日志仅限未归档锁定的进行中计划。
     permissions: [training.view_traininglog, training.view_all_traininglog, training.delete_traininglog, training.delete_all_traininglog]
   - code: training.export_logs
     name: 训练管理 | 导出训练日志

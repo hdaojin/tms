@@ -310,7 +310,7 @@ class TrainingBoardTests(ProcessFixture, TestCase):
         self.assertNotContains(response, "编写训练日志")
         self.assertNotContains(response, "上传训练日志")
 
-        log = TrainingLog.objects.create(training_cycle=self.cycle_obj, author=self.student, training_date=day)
+        log = TrainingLog.objects.create(training_cycle=self.cycle_obj, training_plan=self.plan, author=self.student, training_date=day)
         for scope in ("", "week", "all"):
             with self.subTest(scope=scope):
                 response = self.client.get(url, {"scope": scope})

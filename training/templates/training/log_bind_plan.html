@@ -1,0 +1,15 @@
+{% extends "layouts/app.html" %}
+
+{% block content %}
+  <div class="card border border-base-300 bg-base-100 shadow-sm">
+    <div class="card-body">
+      <p>{{ log.author.display_name }} · {{ log.training_cycle.name }} · {{ log.training_date|date:"Y-m-d" }}</p>
+      {% if has_plans %}
+        {% include "components/form.html" with form=form action=request.path submit_label="确认所属计划" %}
+      {% else %}
+        <p>暂无同周期、覆盖该训练日期且未锁定的计划。</p>
+      {% endif %}
+      <a class="link" href="{% url 'training:log_detail' log.pk %}">返回日志详情</a>
+    </div>
+  </div>
+{% endblock %}

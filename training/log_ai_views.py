@@ -42,7 +42,7 @@ from .daily_progress import (
     training_upload_url,
     validate_training_day,
 )
-from .log_ai_forms import DraftBodyForm, LogActionForm, LogGenerationForm, LogImageForm, TrainingDayForm
+from .log_ai_forms import DraftBodyForm, LogActionForm, LogDayForm, LogGenerationForm, LogImageForm, TrainingDayForm
 from .log_documents import document_input, draft_document, source_digest, submit_draft
 from .log_references import IMAGE_SPEC, image_asset
 from .log_sources import (
@@ -124,12 +124,13 @@ def daily_progress(request):
     if validate_training_day(user, cycle, day).role != STUDENT:
         raise PermissionDenied
     resume_url = ""
-    if user.has_perm("training.add_traininglog"):
+    plan_id = request.GET.get("plan")
+    if plan_id and plan_id.isdecimal() and user.has_perm("training.add_traininglog"):
         match request.GET.get("log_next"):
             case "write":
-                resume_url = training_day_url("training:log_ai_start", cycle.pk, day)
+                resume_url = training_day_url("training:log_ai_start", cycle.pk, day, plan_id=plan_id)
             case "upload":
-                resume_url = training_upload_url(cycle.pk, day)
+                resume_url = training_upload_url(cycle.pk, day, plan_id=plan_id)
         if resume_url:
             resume_url = with_log_return(resume_url, request)
     executions = list(daily_executions(user, cycle, day))
@@ -281,19 +282,24 @@ def start(request):
     require_permissions(
         user, "training.add_traininglog", "training.view_taskexecution", "training.view_trainingprogress"
     )
-    form = TrainingDayForm(default_day_query(user, request), user=user)
+    form = LogDayForm(request.GET, user=user)
     existing = None
     error = ""
     completion_required = False
     completion_url = ""
     if form.is_valid():
-        cycle, day = form.cleaned_data["cycle"], form.cleaned_data["training_date"]
-        existing = TrainingLog.objects.filter(author=user, training_cycle=cycle, training_date=day).first()
-        if not existing and log_completion_pending(user, cycle.pk, day):
+        cycle, day, plan = (form.cleaned_data[key] for key in ("cycle", "training_date", "plan"))
+        existing = TrainingLog.objects.filter(author=user, training_plan=plan, training_date=day).first()
+        if plan.logs_locked and not existing and not TrainingLogDraft.objects.filter(
+            author=user, training_plan=plan, training_date=day,
+        ).exists():
+            messages.error(request, "该计划的训练日志已归档锁定。")
+            return page(request, "log_ai_start", "编写训练日志")
+        if not existing and log_completion_pending(user, cycle.pk, day, plan_id=plan.pk):
             completion_required = True
-            completion_url = with_log_return(log_completion_url(user, cycle.pk, day, resume="write"), request)
+            completion_url = with_log_return(log_completion_url(user, cycle.pk, day, resume="write", plan_id=plan.pk), request)
         elif not existing:
-            lookup = {"author": user, "cycle": cycle, "training_date": day}
+            lookup = {"author": user, "cycle": cycle, "training_date": day, "training_plan": plan}
             if request.method == "POST" and request.POST.get("action") != "preview":
                 draft, _ = TrainingLogDraft.objects.get_or_create(**lookup)
                 if not (request.POST.get("action") or request.POST.get("generate_section")):
@@ -306,8 +312,7 @@ def start(request):
                 return redirect(with_log_return(reverse("training:log_ai_draft", args=[draft.pk]), request))
             return draft_page(request, draft=TrainingLogDraft(**lookup))
     else:
-        error = ("无效的训练日志日期或周期。" if "cycle" in request.GET or "training_date" in request.GET
-                 else "请确认已设置进行中的当前训练周期。")
+        error = "请从「我的训练」或「训练日志提交统计」选择可提交日志的训练计划和日期。"
     if error:
         messages.error(request, error)
     return page(
@@ -327,7 +332,7 @@ def get_draft(user, pk):
     require_permissions(
         user, "training.add_traininglog", "training.view_taskexecution", "training.view_trainingprogress"
     )
-    return get_object_or_404(TrainingLogDraft.objects.select_related("cycle__skill_project"), pk=pk, author=user)
+    return get_object_or_404(TrainingLogDraft.objects.select_related("cycle__skill_project", "training_plan"), pk=pk, author=user)
 
 
 def available_progress_images(draft, source):
@@ -459,7 +464,8 @@ def draft_page(request, pk=None, *, draft=None):
             return page(
                 request, "log_ai_start", "编写训练日志", completion_required=error,
                 completion_url=with_log_return(
-                    log_completion_url(request.user, draft.cycle_id, draft.training_date, resume="write"), request,
+                    log_completion_url(request.user, draft.cycle_id, draft.training_date, resume="write",
+                                       plan_id=draft.training_plan_id), request,
                 ),
             )
         messages.error(request, error)
@@ -644,7 +650,9 @@ def draft_page(request, pk=None, *, draft=None):
         has_model=has_model,
         can_prepare=has_model and not (job and job.status in (*log_generation.ACTIVE, Status.READY, Status.REVIEW)),
         can_add_model=can_manage(request.user),
-        upload_url=with_log_return(training_upload_url(draft.cycle_id, draft.training_date), request),
+        upload_url=with_log_return(training_upload_url(draft.cycle_id, draft.training_date,
+                                                      plan_id=draft.training_plan_id), request)
+        if draft.training_plan_id and not draft.training_plan.logs_locked else "",
         expand_extras=bool(
             generation_form.errors or image_form.errors or action == "image" or (error and action == "prepare")
         ),

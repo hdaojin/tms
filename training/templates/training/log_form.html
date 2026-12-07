@@ -5,6 +5,7 @@
 {% elif not object %}
   <p>未设置有效的当前周期，请联系管理员。</p>
 {% endif %}
+<p>训练计划 · {{ training_plan.compact_title|default:"待确认所属计划" }}</p>
 {% if training_return_url %}<a class="link" href="{{ training_return_url }}">返回{{ training_return_label|default:"所选训练日" }}</a>{% endif %}
 {% include "training/partials/log_completion_required.html" %}
 {% if not hide_upload_form %}{{ block.super }}{% endif %}

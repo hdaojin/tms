@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import urljoin
+from urllib.parse import urlencode, urljoin
 
 import pytest
 from django.contrib.auth.models import Permission
@@ -70,7 +70,12 @@ class TrainingLogAITests(ProcessFixture, TestCase):
             verified=True,
             encrypted_api_key=b"fixture",
         )
-        self.day_fields = {"cycle": self.cycle_obj.pk, "training_date": self.day.isoformat()}
+        self.day_fields = {"cycle": self.cycle_obj.pk, "training_date": self.day.isoformat(), "plan": self.plan.pk}
+        self.start_url = f"{reverse('training:log_ai_start')}?{urlencode(self.day_fields)}"
+        other_slot = self.slot.day.slots.get(period="afternoon")
+        other_slot.kind = "general"
+        other_slot.save(update_fields=["kind"])
+        other_slot.coaches.add(self.other)
 
     def fill(self, completed="已核对路由表", problems="一处下一跳待复核"):
         return process.save_progress(
@@ -83,7 +88,44 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         )
 
     def draft(self):
-        return TrainingLogDraft.objects.create(author=self.student, cycle=self.cycle_obj, training_date=self.day)
+        return TrainingLogDraft.objects.create(author=self.student, cycle=self.cycle_obj, training_plan=self.plan, training_date=self.day)
+
+    def test_locked_plan_rejects_pdf_upload_and_draft_submission(self):
+        from .log_management import set_plan_log_lock
+
+        draft = self.draft()
+        set_plan_log_lock(actor=self.admin, plan_id=self.plan.pk, locked=True)
+        self.client.force_login(self.student)
+        url = reverse("training:log_create") + "?" + urlencode(self.day_fields)
+        self.assertEqual(self.client.post(url, {"document": SimpleUploadedFile("log.pdf", b"%PDF-1.4\n%%EOF")}).status_code, 403)
+        with self.assertRaisesMessage(ValidationError, "已归档锁定"):
+            submit_draft(draft, draft.revision, "", False)
+        self.assertFalse(TrainingLog.objects.exists())
+        self.assertTrue(TrainingLogDraft.objects.filter(pk=draft.pk).exists())
+
+    def test_legacy_migration_binds_only_confirmed_task_plans_and_keeps_files(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        from .models import TrainingLogExecution
+
+        linked = TrainingLog.objects.create(author=self.student, training_cycle=self.cycle_obj, training_date=self.day,
+                                            document="original.pdf")
+        TrainingLogExecution.objects.create(training_log=linked, task_execution=self.execution)
+        coach = TrainingLog.objects.create(author=self.coach, training_cycle=self.cycle_obj, training_date=self.day,
+                                           online_document={"source": {"tasks": [{"id": self.task_obj.pk}]}})
+        unknown = TrainingLog.objects.create(author=self.student2, training_cycle=self.cycle_obj, training_date=self.day)
+        migration = import_module("training.migrations.0045_training_log_plan_binding")
+        migration.bind_logs_with_task_evidence(apps, SimpleNamespace(connection=connection))
+        for log in (linked, coach, unknown):
+            log.refresh_from_db()
+        self.assertEqual(linked.training_plan_id, self.plan.pk)
+        self.assertEqual(linked.document.name, "original.pdf")
+        self.assertEqual(coach.training_plan_id, self.plan.pk)
+        self.assertIsNone(unknown.training_plan_id)
 
     def prepare(self, draft, **kwargs):
         return log_generation.prepare_generation(
@@ -112,7 +154,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
     def test_reasoning_controls_follow_explicit_model_settings(self):
         self.fill()
         self.client.force_login(self.student)
-        url = reverse("training:log_ai_start")
+        url = self.start_url
         preference = AIModelPreference.objects.create(user=self.student, model=self.model)
 
         def page():
@@ -149,7 +191,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
     def test_reasoning_overrides_require_enabled_catalog_controls(self):
         self.fill()
         self.client.force_login(self.student)
-        url = reverse("training:log_ai_start")
+        url = self.start_url
         request_data = {"action": "prepare", "model": self.model.pk}
         response = self.client.post(url, {**request_data, "thinking": "enabled"})
         self.assertContains(response, "所选模型未开放思考设置")
@@ -174,10 +216,10 @@ class TrainingLogAITests(ProcessFixture, TestCase):
 
     def test_manual_editor_previews_and_submits_without_official_tasks(self):
         self.client.force_login(self.other)
-        start = reverse("training:log_ai_start")
+        start = self.start_url
         board = self.client.get(reverse("training:my_training"))
-        self.assertNotContains(board, "编写训练日志")
-        self.assertNotContains(board, "上传训练日志")
+        self.assertContains(board, "编写训练日志")
+        self.assertContains(board, "上传训练日志")
         page = self.client.get(start)
         self.assertContains(page, "支持 Markdown。")
         self.assertNotContains(page, 'name="generate_section"')
@@ -214,7 +256,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
 
     def test_direct_submission_saves_new_draft_before_pdf_rendering_and_can_retry(self):
         self.client.force_login(self.other)
-        start = reverse("training:log_ai_start")
+        start = self.start_url
         page = self.client.get(start)
         self.assertFalse(TrainingLogDraft.objects.exists())
         body = {key: f"**最新{label}**" for key, label in editor_fields(COACH)}
@@ -246,7 +288,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
 
     def test_direct_submission_rejects_draft_changed_during_pdf_rendering(self):
         self.client.force_login(self.other)
-        start = reverse("training:log_ai_start")
+        start = self.start_url
         page = self.client.get(start)
         body = {key: f"已审阅{label}" for key, label in editor_fields(COACH)}
 
@@ -272,7 +314,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.model.save(update_fields=["owner"])
         self.other.user_permissions.add(*Permission.objects.filter(content_type__app_label="ai"))
         self.client.force_login(self.other)
-        start = reverse("training:log_ai_start")
+        start = self.start_url
         source = dict.fromkeys(dict(editor_fields(COACH)), "")
         source.update(editor="1", revision=0, process="手写过程")
         review = self.client.post(start, {
@@ -408,7 +450,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
 
     def test_history_upload_keeps_the_day_and_continues_after_completion(self):
         self.client.force_login(self.student)
-        query = f"?cycle={self.cycle_obj.pk}&training_date={self.day}"
+        query = f"?{urlencode(self.day_fields)}"
         upload = reverse("training:log_create") + query
         progress = reverse("training:daily_progress") + query + "&log_next=upload"
         with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 2, tzinfo=utc_timezone.utc)):
@@ -468,7 +510,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
             "achievement": "原手写达成情况", "shortcomings": "", "improvement": "",
         })
         draft = TrainingLogDraft.objects.create(
-            author=self.coach, cycle=self.cycle_obj, training_date=self.day, source=source, body=body,
+            author=self.coach, cycle=self.cycle_obj, training_plan=self.plan, training_date=self.day, source=source, body=body,
         )
         return draft, log_generation.summary_materials(source, body, materials)
 
@@ -535,7 +577,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.task_obj.save(update_fields=["coach_link"])
         self.client.force_login(self.coach)
         with override_settings(NOTES_ROOT=self.media.name):
-            start = reverse("training:log_ai_start")
+            start = self.start_url
             response = self.client.get(start)
             note_button = BeautifulSoup(response.content, "html.parser").select_one("[aria-controls=log-note-candidates]")
             preview_url = urljoin(start, note_button["hx-get"])
@@ -597,6 +639,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         log = TrainingLog.objects.create(
             author=self.coach,
             training_cycle=self.cycle_obj,
+            training_plan=self.plan,
             training_date=self.day,
             online_document={
                 "source": source,
@@ -645,7 +688,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.coach.user_permissions.add(*Permission.objects.filter(content_type__app_label="ai"))
         self.model.owner = self.coach
         self.model.save(update_fields=["owner", "updated_at"])
-        draft = TrainingLogDraft.objects.create(author=self.coach, cycle=self.cycle_obj, training_date=self.day)
+        draft = TrainingLogDraft.objects.create(author=self.coach, cycle=self.cycle_obj, training_plan=self.plan, training_date=self.day)
         self.client.force_login(self.coach)
         url = reverse("training:log_ai_draft", args=[draft.pk])
 
@@ -667,9 +710,9 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.assertContains(board, "填写训练完成情况")
         self.assertContains(board, "编写训练日志")
         self.assertContains(board, "09:00–12:00")
-        self.assertContains(self.client.get(reverse("training:log_ai_start")), "请先填写训练完成情况")
+        self.assertContains(self.client.get(self.start_url), "请先填写训练完成情况")
         self.fill()
-        response = self.client.get(reverse("training:log_ai_start"))
+        response = self.client.get(self.start_url)
         self.assertContains(response, "当日任务与完成情况")
         self.assertNotContains(response, "暂无个人训练进度填报")
         self.assertContains(response, "填写训练完成情况")
@@ -684,7 +727,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.model.owner = self.coach
         self.model.save(update_fields=["owner", "updated_at"])
         self.client.force_login(self.coach)
-        url = reverse("training:log_ai_start")
+        url = self.start_url
         editor = reverse("training:task_edit", args=[self.task_obj.pk])
         response = self.client.get(url)
         self.assertContains(response, 'name="goals_md"')
@@ -719,7 +762,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.coach.user_permissions.add(*Permission.objects.filter(content_type__app_label="ai"))
         self.model.owner = self.coach
         self.model.save(update_fields=["owner", "updated_at"])
-        draft = TrainingLogDraft.objects.create(author=self.coach, cycle=self.cycle_obj, training_date=self.day)
+        draft = TrainingLogDraft.objects.create(author=self.coach, cycle=self.cycle_obj, training_plan=self.plan, training_date=self.day)
         self.client.force_login(self.coach)
         url = reverse("training:log_ai_draft", args=[draft.pk])
         self.assertEqual(self.client.post(url, {"action": "prepare", "model": self.model.pk}).status_code, 302)
@@ -789,7 +832,7 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.model.verified = False
         self.model.save(update_fields=["verified", "updated_at"])
         self.client.force_login(self.student)
-        response = self.client.get(reverse("training:log_ai_start"))
+        response = self.client.get(self.start_url)
         self.assertContains(response, reverse("ai:create"))
         self.assertContains(response, reverse("training:log_create"))
         self.assertContains(response, "当前没有可用的 AI 模型")
@@ -1227,7 +1270,8 @@ class TrainingLogAITests(ProcessFixture, TestCase):
         self.client.force_login(self.student)
         url = reverse("training:log_create")
         with patch("django.utils.timezone.now", return_value=datetime(2026, 1, 2, tzinfo=utc_timezone.utc)):
-            responses = (self.client.get(url), self.client.get(url, self.day_fields))
+            self.assertEqual(self.client.get(url).status_code, 404)
+            responses = (self.client.get(url, self.day_fields),)
         for response in responses:
             self.assertNotContains(response, ">AI 辅助编写</a>")
             self.assertIn("document", response.context["form"].fields)

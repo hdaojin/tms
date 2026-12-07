@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from standards.models import (
     Skill,
@@ -79,6 +80,14 @@ class TrainingFixtureMixin:
             technical_domain=domain or self.linux,
             skill_tree_version=tree or self.linux_tree,
         )
+
+    def published_log_plan(self, cycle, day, user):
+        plan = TrainingPlan.objects.create(training_cycle=cycle, start_date=day, end_date=day,
+                                           created_by=user, published_at=timezone.now())
+        plan.participants.create(user=user, was_initial=True)
+        day = plan.schedule_days.create(date=day, schedule_published_at=timezone.now())
+        day.slots.create(period="morning", kind="general")
+        return plan
 
 
 class TrainingCycleVersionBindingTests(TrainingFixtureMixin, TestCase):

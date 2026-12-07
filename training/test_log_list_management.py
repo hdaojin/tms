@@ -1,7 +1,9 @@
 from datetime import date
+from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlencode
+from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission
@@ -43,9 +45,9 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
             user=self.author, training_cycle=self.period, role="competitor",
         )
         TrainingCycleMember.objects.create(user=self.coach, training_cycle=self.period, role="coach")
-        self.log = self.create_log(self.author, date(2026, 1, 2), topic="路由实验", summary="排查网络丢包")
-        self.coach_log = self.create_log(self.coach, date(2026, 1, 3), topic="指导记录")
-        self.other_log = self.create_log(self.author, date(2026, 1, 4), cycle=self.other_period)
+        self.log = self.create_log(self.author, date(2026, 1, 2), training_plan=self.plan, topic="路由实验", summary="排查网络丢包")
+        self.coach_log = self.create_log(self.coach, date(2026, 1, 3), training_plan=self.plan, topic="指导记录")
+        self.other_log = self.create_log(self.author, date(2026, 1, 4), cycle=self.other_period, training_plan=self.other_plan)
         self.grant(self.manager, "view_traininglog", "view_all_traininglog", "change_traininglog",
                    "change_all_traininglog", "delete_traininglog", "delete_all_traininglog")
         self.client.force_login(self.manager)
@@ -136,7 +138,7 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.context["filter_form"].default_plan, self.plan)
         self.assertEqual([row.record.pk for row in response.context["table"].rows], [self.coach_log.pk, self.log.pk])
-        self.assertEqual(self.ids(self.client.get(self.url, {"plan": older.pk})), {self.log.pk, self.coach_log.pk})
+        self.assertEqual(self.ids(self.client.get(self.url, {"plan": older.pk})), set())
         self.assertEqual(self.ids(self.client.get(self.url, {"plan": self.other_plan.pk})), {self.other_log.pk})
         TrainingPlan.objects.filter(pk=older.pk).update(is_priority=True)
         self.assertEqual(self.client.get(self.url).context["filter_form"].default_plan, older)
@@ -296,17 +298,64 @@ class TrainingLogListManagementTests(TrainingFixtureMixin, TestCase):
         }).status_code, 302)
         self.assertFalse(TrainingLog.objects.filter(pk__in=[historical.pk, unmatched.pk, admin_single.pk, admin_batch.pk]).exists())
 
-    def test_confirmation_rechecks_plan_end_and_protects_overlap(self):
+    def test_confirmation_rechecks_plan_end_and_ignores_unrelated_overlap(self):
         preview = self.preview()
         with patch("django.utils.timezone.localdate", return_value=date(2026, 3, 1)):
             with self.assertRaises(ValidationError):
                 confirm_log_deletion(actor=self.manager, token=preview["token"])
-        historical = self.create_plan(self.period, date(2026, 1, 1), date(2026, 1, 2))
+        self.create_plan(self.period, date(2026, 1, 1), date(2026, 1, 2))
         url = reverse("training:log_delete", args=[self.log.pk])
-        self.assertEqual(self.client.post(url).status_code, 404)
-        historical.schedule_days.update(schedule_published_at=None)
-        self.assertEqual(self.client.post(url).status_code, 404)
-        self.assertTrue(TrainingLog.objects.filter(pk=self.log.pk).exists())
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertFalse(TrainingLog.objects.filter(pk=self.log.pk).exists())
+
+    def test_author_only_needs_view_permission_to_delete_ended_or_unassigned_logs(self):
+        self.grant(self.author, "view_traininglog")
+        legacy = self.create_log(self.author, date(2026, 1, 1))
+        self.client.force_login(self.author)
+        for log in (legacy, self.other_log):
+            self.assertEqual(self.client.post(reverse("training:log_delete", args=[log.pk])).status_code, 302)
+            self.assertFalse(TrainingLog.objects.filter(pk=log.pk).exists())
+
+    def test_plan_archive_blocks_formal_writes_and_exports_only_the_bound_plan(self):
+        overlapping = self.create_plan(self.period, date(2026, 1, 2), date(2026, 2, 28))
+        competing_log = self.create_log(self.author, self.log.training_date, training_plan=overlapping)
+        for log, label in ((self.log, b"student"), (self.coach_log, b"coach"), (competing_log, b"other plan")):
+            log.document.save(f"log-{log.pk}.pdf", ContentFile(label), save=True)
+        lock = reverse("training:log_plan_lock", args=[self.plan.pk])
+        download = reverse("training:log_plan_download", args=[self.plan.pk])
+        self.assertEqual(self.client.post(lock, {"action": "lock"}).status_code, 403)
+        self.assertEqual(self.client.get(download).status_code, 403)
+        self.manager.is_staff = self.manager.is_superuser = True
+        self.manager.save(update_fields=["is_staff", "is_superuser"])
+        preview = self.client.get(lock)
+        self.assertContains(preview, "2 份正式日志")
+        self.assertEqual(self.client.post(lock, {"action": "lock"}).status_code, 302)
+        self.assertEqual(self.plan.change_records.latest("created_at").actor, self.manager)
+        self.assertContains(self.client.get(self.url, {"plan": self.plan.pk}, headers={"HX-Request": "true"}), "日志已归档锁定")
+        admin_edit = reverse("admin:training_traininglog_change", args=[self.log.pk])
+        self.assertEqual(self.client.get(admin_edit).status_code, 200)
+        self.assertEqual(self.client.post(admin_edit, {"topic": "试图修改"}).status_code, 403)
+        for endpoint in ("training:log_delete", "training:log_edit", "admin:training_traininglog_delete"):
+            response = self.client.post(reverse(endpoint, args=[self.log.pk]), {"post": "yes"})
+            self.assertIn(response.status_code, {403, 404})
+        response = self.client.get(download, {"q": "unrelated", "page": 99})
+        self.assertIn("no-store", response["Cache-Control"])
+        with ZipFile(BytesIO(b"".join(response.streaming_content))) as archive:
+            self.assertEqual({archive.read(name) for name in archive.namelist()}, {b"student", b"coach"})
+        self.assertEqual(self.client.post(reverse("training:log_delete", args=[competing_log.pk])).status_code, 302)
+        self.assertEqual(self.client.post(lock, {"action": "unlock"}).status_code, 302)
+        self.assertEqual(self.client.post(reverse("training:log_delete", args=[self.log.pk])).status_code, 302)
+
+    def test_superuser_can_review_and_bind_unassigned_log(self):
+        legacy = self.create_log(self.author, date(2026, 1, 5))
+        url = reverse("training:log_bind_plan", args=[legacy.pk])
+        self.assertEqual(self.client.post(url, {"plan": self.plan.pk}).status_code, 403)
+        self.manager.is_superuser = True
+        self.manager.save(update_fields=["is_superuser"])
+        self.assertEqual(self.ids(self.client.get(self.url, {"plan": "unassigned"})), {legacy.pk})
+        self.assertEqual(self.client.post(url, {"plan": self.plan.pk}).status_code, 302)
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.training_plan_id, self.plan.pk)
 
     def test_delete_cleans_files_after_commit_and_failed_batch_rolls_back(self):
         storage, first_name = self.attach_file(self.log)

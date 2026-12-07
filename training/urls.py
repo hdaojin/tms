@@ -100,5 +100,8 @@ urlpatterns = [
     path("logs/<int:pk>/download/", views.TrainingLogDownloadView.as_view(), name="log_download"),
     path("logs/<int:pk>/preview/", views.TrainingLogPreviewView.as_view(), name="log_preview"),
     path("logs/<int:pk>/delete/", views.TrainingLogDeleteView.as_view(), name="log_delete"),
+    path("logs/<int:pk>/bind-plan/", views.log_bind_plan, name="log_bind_plan"),
+    path("logs/plans/<int:pk>/lock/", views.log_plan_lock, name="log_plan_lock"),
+    path("logs/plans/<int:pk>/download/", views.log_plan_download, name="log_plan_download"),
     path("logs/export/", views.TrainingLogArchiveExportView.as_view(), name="log_export"),
 ]

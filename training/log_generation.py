@@ -60,13 +60,14 @@ def check_draft(draft):
         or TrainingLog.objects.filter(
             author=draft.author,
             training_cycle=draft.cycle,
+            training_plan_id=draft.training_plan_id,
             training_date=draft.training_date,
         ).exists()
     ):
         raise ValidationError("该训练日已有正式日志。")
     from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending
 
-    if log_completion_pending(draft.author, draft.cycle_id, draft.training_date):
+    if log_completion_pending(draft.author, draft.cycle_id, draft.training_date, plan_id=draft.training_plan_id):
         raise ValidationError(LOG_COMPLETION_REQUIRED)
 
 
@@ -77,7 +78,7 @@ def lock_draft(draft):
 
 
 def source_for(draft, *, note_assets=True):
-    source, materials, missing = collect_sources(draft.author, draft.cycle, draft.training_date)
+    source, materials, missing = collect_sources(draft.author, draft.cycle, draft.training_date, plan=draft.training_plan)
     if draft.source.get("teaching_notes"):
         from .note_log_sources import build_note_draft
 

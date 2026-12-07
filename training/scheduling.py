@@ -310,6 +310,8 @@ def plan_snapshot(plan):
 def check_plan_structure_edit(plan, start_date, end_date, *, changed_periods=()):
     from .plan_clear import has_schedule_content
 
+    if plan.logs_locked:
+        raise ValidationError("请先解除训练日志归档锁定，再修改计划日期或时段。")
     if plan.published_at or plan.schedule_days.filter(schedule_published_at__isnull=False).exists():
         raise ValidationError("请先撤回计划发布，再修改日期范围或每日时段。")
     if plan.tasks.exclude(status="cancelled").exists() or has_schedule_content(plan):
@@ -322,6 +324,11 @@ def check_plan_structure_edit(plan, start_date, end_date, *, changed_periods=())
         or plan.personal_tasks.exclude(date__range=(start_date, end_date)).exists()
     ):
         raise ValidationError("日期范围须保留已有历史任务的日期。")
+    if start_date and end_date and (
+        plan.training_logs.exclude(training_date__range=(start_date, end_date)).exists()
+        or plan.training_log_drafts.exclude(training_date__range=(start_date, end_date)).exists()
+    ):
+        raise ValidationError("日期范围须保留已有训练日志和草稿的日期。")
     if changed_periods and plan.tasks.filter(schedule_slot__period__in=changed_periods).exists():
         raise ValidationError("每日时段已关联历史任务，不能修改时间快照。")
 
@@ -395,6 +402,7 @@ def save_plan_definition(form, user):
         if not plan_manager(user, previous):
             raise PermissionDenied
         form.instance.is_priority = previous.is_priority
+        form.instance.logs_locked = previous.logs_locked
         if previous.published_at != form.instance.published_at:
             raise ValidationError("计划发布状态已经变化，请刷新后重新提交。")
         form.clean()

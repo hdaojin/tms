@@ -5,6 +5,8 @@
 {% endblock %}
 
 {% block file_actions %}
+  {% if log.training_plan.logs_locked %}<span class="badge badge-neutral">日志已归档锁定</span>{% endif %}
+  {% if can_bind_plan %}<a href="{% url 'training:log_bind_plan' log.pk %}" class="btn btn-outline btn-sm">确认所属计划</a>{% endif %}
   {% if log.online_document %}<a href="{% url 'training:log_online' log.pk %}" class="btn btn-outline btn-sm">在线日志</a>{% endif %}
   {% if can_edit %}<a href="{{ edit_url }}" class="btn btn-outline btn-sm">编辑</a>{% endif %}
   {% if can_delete %}

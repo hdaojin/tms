@@ -24,7 +24,8 @@ from .models import (
     TrainingTaskSkill,
 )
 from .services import (
-    publish_training_task, save_cycle_tree_versions, save_training_log, validate_cycle_tree_versions, validate_new_log,
+    publish_training_task, save_cycle_tree_versions, save_training_log, validate_cycle_tree_versions,
+    validate_log_plan, validate_new_log,
 )
 from .log_files import DUPLICATE_LOG_MESSAGE, build_log_filename
 from .plan_people import PlanStaffSelect, eligible_staff
@@ -526,6 +527,7 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         self.author = kwargs.pop("author", None)
         self.fixed_day = kwargs.pop("fixed_day", None)
+        plan = kwargs.pop("plan", None)
         simplified_upload = kwargs.pop("simplified_upload", False)
         super().__init__(*args, **kwargs)
         if simplified_upload:
@@ -535,6 +537,7 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
             self.author = self.instance.author
         elif self.author:
             self.instance.author = self.author
+            self.instance.training_plan = plan
         today = timezone.localdate()
         if self.instance.pk:
             self.current_cycle = self.instance.training_cycle
@@ -551,6 +554,8 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
             self.fields["training_cycle"].queryset = TrainingCycle.objects.filter(pk=cycle_id)
             self.fields["training_date"].disabled = True
         self.fields["training_cycle"].disabled = True
+        if self.instance.training_plan_id:
+            self.fields["training_date"].disabled = True
         self.fields["training_cycle"].widget = forms.HiddenInput()
         self.fields["document"].widget.attrs.update(TRAINING_LOG_UPLOAD_SPEC.widget_attrs())
         self.fields["training_date"].widget.attrs["max"] = today.isoformat()
@@ -580,13 +585,14 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
                 try:
                     validate_new_log(TrainingLog(training_cycle=cycle, author=self.author, training_date=training_date),
                                      backfill=training_date < timezone.localdate())
+                    validate_log_plan(self.instance.training_plan, self.author, training_date)
                     from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending
 
-                    if log_completion_pending(self.author, cycle.pk, training_date):
+                    if log_completion_pending(self.author, cycle.pk, training_date, plan_id=self.instance.training_plan_id):
                         raise forms.ValidationError(LOG_COMPLETION_REQUIRED)
                 except forms.ValidationError as exc:
                     self.add_error(None, exc)
-            others = TrainingLog.objects.filter(training_cycle=cycle).exclude(pk=self.instance.pk)
+            others = TrainingLog.objects.filter(training_cycle=cycle, training_plan_id=self.instance.training_plan_id).exclude(pk=self.instance.pk)
             if others.filter(author=self.author, training_date=training_date).exists():
                 self.add_error(None, DUPLICATE_LOG_MESSAGE)
             document = cleaned.get("document")
@@ -609,6 +615,9 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
             if cycle and execution.training_task.training_plan.training_cycle_id != cycle.pk:
                 self.add_error("executions", "任务执行必须属于训练日志对应周期。")
                 break
+            if self.instance.training_plan_id and execution.training_task.training_plan_id != self.instance.training_plan_id:
+                self.add_error("executions", "任务执行必须属于日志对应的训练计划。")
+                break
             planned = execution.training_task.planned_date
             started = timezone.localtime(execution.started_at).date() if execution.started_at else None
             completed = timezone.localtime(execution.completed_at).date() if execution.completed_at else None
@@ -623,6 +632,12 @@ class TrainingLogForm(StyledFormMixin, forms.ModelForm):
         if self.author and not log.author_id:
             log.author = self.author
         if commit:
-            save_training_log(log, self.cleaned_data.get("executions", ()),
+            executions = self.cleaned_data.get("executions", ())
+            if "executions" not in self.fields:
+                from .daily_progress import active_executions, scheduled_tasks
+
+                tasks = scheduled_tasks(log.training_cycle_id, log.training_date).filter(training_plan_id=log.training_plan_id)
+                executions = active_executions().filter(user_id=log.author_id, training_task__in=tasks).select_related("training_task")
+            save_training_log(log, executions,
                               backfill=log.training_date < timezone.localdate())
         return log

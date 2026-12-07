@@ -18,8 +18,8 @@ from core.documents.types import DocumentAsset, DocumentInput
 
 from .log_generation import ACTIVE, check_draft, source_for
 from .log_sources import COACH, INLINE_DOCUMENT_FORMAT, changed_sources, check_source_access, validate_body
-from .models import TrainingLog, TrainingLogDraft, TrainingLogGeneration
-from .services import save_training_log
+from .models import TrainingLog, TrainingLogDraft, TrainingLogGeneration, TrainingPlan
+from .services import save_training_log, validate_log_plan
 
 
 def note_section_html(markdown, tasks, origin):
@@ -191,12 +191,15 @@ def verify_submission(draft, revision, reviewed_source, accept_changes):
 
 
 def submit_draft(draft, revision, reviewed_source, accept_changes, *, origin=""):
+    plan = TrainingPlan.objects.filter(pk=draft.training_plan_id).first()
+    validate_log_plan(plan, draft.author, draft.training_date)
     verify_submission(draft, revision, reviewed_source, accept_changes)
     data = draft_document(draft, origin=origin)
     pdf = generate_document_pdf(document_input(data, draft.images.all()))
     log = TrainingLog(
         author=draft.author,
         training_cycle=draft.cycle,
+        training_plan=plan,
         training_date=draft.training_date,
         online_document=data,
         document=ContentFile(pdf, name="训练日志.pdf"),

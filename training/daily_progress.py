@@ -40,17 +40,17 @@ def active_executions():
 LOG_COMPLETION_REQUIRED = "请先填写训练完成情况，再编写或上传训练日志。"
 
 
-def log_completion_pending(user, cycle_id, day):
-    return _pending_log_completions(user, cycle_id).filter(training_task__schedule_slot__day__date=day).exists()
+def log_completion_pending(user, cycle_id, day, *, plan_id=None):
+    return _pending_log_completions(user, cycle_id, plan_id).filter(training_task__schedule_slot__day__date=day).exists()
 
 
-def pending_log_completion_days(user, cycle_id, days):
-    return set(_pending_log_completions(user, cycle_id).filter(
+def pending_log_completion_days(user, cycle_id, days, *, plan_id=None):
+    return set(_pending_log_completions(user, cycle_id, plan_id).filter(
         training_task__schedule_slot__day__date__in=days,
     ).values_list("training_task__schedule_slot__day__date", flat=True).distinct())
 
 
-def _pending_log_completions(user, cycle_id):
+def _pending_log_completions(user, cycle_id, plan_id):
     competitor = TrainingCycleMember.objects.filter(
         training_cycle_id=cycle_id, user=user, role=TrainingCycleMember.Role.COMPETITOR,
     )
@@ -58,9 +58,10 @@ def _pending_log_completions(user, cycle_id):
         execution_id=OuterRef("pk"), training_date=OuterRef("training_task__schedule_slot__day__date"),
         author=user, checklist__isnull=False,
     )
-    return active_executions().filter(
+    pending = active_executions().filter(
         user=user, training_task__in=_cycle_scheduled_tasks(cycle_id),
     ).filter(Exists(competitor), ~Exists(completed))
+    return pending.filter(training_task__training_plan_id=plan_id) if plan_id else pending
 
 
 def visible_all_day_tasks(tasks, task):
@@ -252,18 +253,20 @@ def save_day(user, cycle, day, fingerprint, entries, *, problems, images, issues
         raise
 
 
-def training_day_url(view, cycle, day):
+def training_day_url(view, cycle, day, *, plan_id=None):
     query = {"cycle": cycle, "training_date": day.isoformat()}
+    if plan_id:
+        query["plan"] = plan_id
     return f"{reverse(view)}?{urlencode(query)}"
 
 
-def training_upload_url(cycle, day):
-    return training_day_url("training:log_create", cycle, day)
+def training_upload_url(cycle, day, *, plan_id):
+    return training_day_url("training:log_create", cycle, day, plan_id=plan_id)
 
 
-def log_completion_url(user, cycle, day, *, resume):
+def log_completion_url(user, cycle, day, *, resume, plan_id):
     if user.has_perms(("training.view_taskexecution", "training.view_trainingprogress")):
-        return f"{training_day_url('training:daily_progress', cycle, day)}&log_next={resume}"
+        return f"{training_day_url('training:daily_progress', cycle, day, plan_id=plan_id)}&log_next={resume}"
     return ""
 
 

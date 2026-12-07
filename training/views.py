@@ -1,3 +1,5 @@
+from tempfile import SpooledTemporaryFile
+
 from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -5,12 +7,12 @@ from django.core.paginator import Paginator
 from django.db.models import BooleanField, Exists, F, OuterRef, Q, Value
 from pathlib import Path
 
-from django.http import Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_http_methods
 from django.views.decorators.vary import vary_on_headers
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -27,6 +29,7 @@ from .member_management import MemberActionForm, prepare_member_add, preview_mem
 from .log_management import (
     LogFilterForm, LogDeleteActionForm, filter_training_logs, can_manage_log_deletions,
     preview_log_deletion, confirm_log_deletion, delete_training_logs, log_list_return_url,
+    LegacyLogPlanForm, bind_legacy_log, set_plan_log_lock,
 )
 
 from core.utils.breadcrumbs import breadcrumb_link, build_breadcrumbs
@@ -48,6 +51,7 @@ from .forms import (
 )
 from .models import TrainingCycle, TrainingCycleMember, TrainingLog, TrainingPlan, TrainingTask
 from .selectors import (
+    log_submission_days_for,
     log_plan_choices,
     log_plan_is_ongoing,
     plan_priority_order,
@@ -61,7 +65,7 @@ from .selectors import (
     visible_training_tasks_for,
 )
 from .services import (
-    build_training_log_archive, save_cycle_member, remove_cycle_member,
+    build_training_log_archive, write_training_log_archive, save_cycle_member, remove_cycle_member,
 )
 from .tables import TrainingCycleTable, TrainingLogTable, TrainingPlanTable, TrainingTaskTable
 from .training_return import log_return, with_log_return, with_log_source
@@ -806,26 +810,27 @@ class TrainingLogMonthlyStatView(FilterableListMixin, TitleMixin, PermissionRequ
         )
 
         user = self.request.user
-        if not user.has_perm("training.add_traininglog"):
+        if not user.has_perm("training.add_traininglog") or plan.logs_locked:
             return
         missing = [row for row in rows if row["own_missing_competitor"] is not None or row["own_missing_coach"] is not None]
         if not missing:
             return
         member = plan.training_cycle.members.filter(user=user).select_related("training_cycle").first()
-        available = [row for row in missing if training_day_is_available(member, row["date"], today)]
+        eligible = log_submission_days_for(user, plan, missing[0]["date"], missing[-1]["date"])
+        available = [row for row in missing if row["date"] in eligible and training_day_is_available(member, row["date"], today)]
         cycle_id = plan.training_cycle_id
-        pending = pending_log_completion_days(user, cycle_id, [row["date"] for row in available])
+        pending = pending_log_completion_days(user, cycle_id, [row["date"] for row in available], plan_id=plan.pk)
         can_write = user.has_perms(("training.view_taskexecution", "training.view_trainingprogress"))
         for row in available:
             day = row["date"]
             if day in pending:
-                url = log_completion_url(user, cycle_id, day, resume="write")
+                url = log_completion_url(user, cycle_id, day, resume="write", plan_id=plan.pk)
                 row["write_label"] = "填写训练完成情况"
             elif can_write:
-                url = training_day_url("training:log_ai_start", cycle_id, day)
+                url = training_day_url("training:log_ai_start", cycle_id, day, plan_id=plan.pk)
                 row["write_label"] = "补交训练日志" if day < today else "编写训练日志"
             else:
-                url = training_upload_url(cycle_id, day)
+                url = training_upload_url(cycle_id, day, plan_id=plan.pk)
                 row["write_label"] = "上传训练日志"
             if url:
                 row["write_url"] = with_log_source(url, "stats", query)
@@ -836,8 +841,6 @@ class TrainingLogListView(FilterableListMixin, ListPageMixin, TitleMixin, Permis
     table_class = TrainingLogTable
     title = "训练日志"
     permission_required = "training.view_traininglog"
-    create_url_name = "training:log_create"
-    create_label = "上传训练日志"
     template_name = "training/log_list.html"
     title_icon = "icon-[tabler--notebook]"
     table_pagination = {"per_page": 25}
@@ -887,6 +890,7 @@ class TrainingLogListView(FilterableListMixin, ListPageMixin, TitleMixin, Permis
             no_current_plan=no_current_plan,
             recent_plan_url=self.get_list_filter_url(plan=str(recent_plan.pk)) if recent_plan else "",
             all_logs_url=self.get_list_filter_url(plan="all") if no_current_plan else "",
+            selected_log_plan=self.filter_form.selected_plan() if self.filter_form.is_valid() else None,
         )
         return context
 
@@ -952,6 +956,7 @@ class TrainingLogDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
             training_logs_changeable_by(user).filter(pk=log.pk).exists()
         )
         context["can_delete"] = training_logs_deletable_by(user).filter(pk=log.pk).exists()
+        context["can_bind_plan"] = user.is_superuser and not log.training_plan_id
         from .training_return import training_return
 
         if origin := log_return(self.request) or training_return(self.request):
@@ -967,6 +972,7 @@ class TrainingLogDetailView(TitleMixin, PermissionRequiredMixin, DetailView):
             source_label="训练日志", source_url=reverse("training:log_list"),
             title=log.topic, description=log.summary,
             metadata=(FilePreviewMetadata("训练周期", log.training_cycle.name),
+                      FilePreviewMetadata("训练计划", log.training_plan.compact_title if log.training_plan_id else "待确认所属计划"),
                       FilePreviewMetadata("训练日期", log.training_date.strftime("%Y-%m-%d"), is_date=True)),
         )
         return context
@@ -985,8 +991,10 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
         from .training_return import training_return
 
         context = super().get_context_data(**kwargs)
+        context["training_plan"] = context["form"].instance.training_plan
         if not self.object:
             form = context["form"]
+            plan = form.instance.training_plan
             today = timezone.localdate()
             if form.is_bound:
                 cycle = form.cleaned_data.get("training_cycle")
@@ -994,8 +1002,8 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
             else:
                 cycle, day = form.fixed_day or (getattr(form, "current_cycle", None), today)
             if (cycle and day and cycle.start_date <= day <= min(today, cycle.end_date or today)
-                    and log_completion_pending(self.request.user, cycle.pk, day)):
-                url = log_completion_url(self.request.user, cycle.pk, day, resume="upload")
+                    and log_completion_pending(self.request.user, cycle.pk, day, plan_id=plan.pk)):
+                url = log_completion_url(self.request.user, cycle.pk, day, resume="upload", plan_id=plan.pk)
                 context.update(
                     completion_required=LOG_COMPLETION_REQUIRED, hide_upload_form=not form.is_bound,
                     completion_url=with_log_return(url, self.request) if url else "",
@@ -1027,12 +1035,16 @@ class TrainingLogCreateView(TitleMixin, PermissionRequiredMixin, CreateView):
         kwargs = super().get_form_kwargs()
         kwargs["author"] = self.request.user
         kwargs["simplified_upload"] = self.object is None
-        if self.object is None and ("cycle" in self.request.GET or "training_date" in self.request.GET):
-            from .log_ai_forms import TrainingDayForm
+        if self.object is None:
+            from .log_ai_forms import LogDayForm
 
-            selection = TrainingDayForm(self.request.GET, user=self.request.user)
+            selection = LogDayForm(self.request.GET, user=self.request.user)
             if not selection.is_valid():
-                raise Http404("无效的训练日志日期或周期。")
+                raise Http404("请从「我的训练」或「训练日志提交统计」选择训练计划和日期。")
+            plan = selection.cleaned_data["plan"]
+            if plan.logs_locked:
+                raise PermissionDenied("该计划的训练日志已归档锁定。")
+            kwargs["plan"] = plan
             kwargs["fixed_day"] = (selection.cleaned_data["cycle"], selection.cleaned_data["training_date"])
         return kwargs
 
@@ -1078,7 +1090,7 @@ class TrainingLogDeleteView(TitleMixin, PermissionRequiredMixin, DeleteView):
     model = TrainingLog
     template_name = "training/log_confirm_delete.html"
     title = "删除训练日志"
-    permission_required = ("training.view_traininglog", "training.delete_traininglog")
+    permission_required = "training.view_traininglog"
 
     def get_queryset(self):
         return training_logs_deletable_by(self.request.user)
@@ -1112,3 +1124,76 @@ class TrainingLogArchiveExportView(PermissionRequiredMixin, SingleTableView):
         response = HttpResponse(payload, content_type="application/zip")
         response["Content-Disposition"] = 'attachment; filename="training-logs.zip"'
         return response
+
+
+def _admin_log_plan(request, pk):
+    if not request.user.is_active or not request.user.is_superuser:
+        raise PermissionDenied
+    return get_object_or_404(TrainingPlan.objects.select_related("training_cycle__skill_project"), pk=pk)
+
+
+@require_http_methods(["GET", "POST"])
+def log_plan_lock(request, pk):
+    plan = _admin_log_plan(request, pk)
+    if not plan.logs_locked and not plan.published_at:
+        raise Http404("只能归档锁定已发布计划的日志。")
+    return_url = log_list_return_url(f"plan={pk}")
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action not in {"lock", "unlock"}:
+            raise PermissionDenied
+        try:
+            set_plan_log_lock(actor=request.user, plan_id=pk, locked=action == "lock")
+        except ValidationError as exc:
+            messages.error(request, "；".join(exc.messages))
+        else:
+            messages.success(request, "训练日志已归档锁定。" if action == "lock" else "训练日志已解除归档锁定。")
+        return redirect(return_url)
+    title = "解除训练日志归档锁定" if plan.logs_locked else "归档锁定训练日志"
+    return render(request, "training/log_plan_lock.html", {
+        "plan": plan, "title": title, "log_count": plan.training_logs.count(), "return_url": return_url,
+        "breadcrumbs": build_breadcrumbs(request, title, [breadcrumb_link("训练日志", "training:log_list")]),
+    })
+
+
+@never_cache
+@require_GET
+def log_plan_download(request, pk):
+    plan = _admin_log_plan(request, pk)
+    queryset = plan.training_logs.exclude(Q(document="") | Q(document__isnull=True))
+    return_url = log_list_return_url(f"plan={pk}")
+    if not queryset.exists():
+        messages.info(request, "该训练计划暂无可打包的日志文件。")
+        return redirect(return_url)
+    buffer = SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+    try:
+        write_training_log_archive(queryset, buffer)
+    except OSError:
+        buffer.close()
+        messages.error(request, "部分日志文件无法读取，未生成 ZIP。")
+        return redirect(return_url)
+    except Exception:
+        buffer.close()
+        raise
+    return FileResponse(buffer, as_attachment=True, filename=f"{plan.compact_title}-训练日志.zip", content_type="application/zip")
+
+
+@require_http_methods(["GET", "POST"])
+def log_bind_plan(request, pk):
+    if not request.user.is_active or not request.user.is_superuser:
+        raise PermissionDenied
+    log = get_object_or_404(TrainingLog.objects.filter(training_plan__isnull=True), pk=pk)
+    form = LegacyLogPlanForm(request.POST if request.method == "POST" else None, log=log)
+    if request.method == "POST" and form.is_valid():
+        try:
+            bind_legacy_log(actor=request.user, log_id=pk, plan_id=form.cleaned_data["plan"].pk)
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "已确认训练日志所属计划。")
+            return redirect("training:log_detail", pk=pk)
+    title = "确认历史日志所属计划"
+    return render(request, "training/log_bind_plan.html", {
+        "form": form, "title": title, "log": log, "has_plans": form.fields["plan"].queryset.exists(),
+        "breadcrumbs": build_breadcrumbs(request, title, [breadcrumb_link("训练日志", "training:log_list")]),
+    })

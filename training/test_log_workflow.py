@@ -122,12 +122,22 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def publish_log_plan(self):
         self.enterContext(patch("django.utils.timezone.localdate", return_value=date(2026, 3, 3)))
-        plan = TrainingPlan.objects.create(
-            training_cycle=self.period, title="三月计划", start_date=date(2026, 3, 1), end_date=date(2026, 3, 31),
-            created_by=self.user, published_at=timezone.now(),
+        return self.plan_for(self.period, date(2026, 3, 2))
+
+    def plan_for(self, cycle, day):
+        plan, _ = TrainingPlan.objects.get_or_create(
+            training_cycle=cycle, start_date=day, end_date=day + timedelta(days=1),
+            defaults={"title": "训练计划", "created_by": self.user, "published_at": timezone.now()},
         )
-        day = plan.schedule_days.create(date=date(2026, 3, 2), schedule_published_at=timezone.now())
-        day.slots.create(period="morning", kind="general")
+        for member in cycle.members.filter(role="competitor"):
+            plan.participants.get_or_create(user=member.user, defaults={"was_initial": True})
+        schedule, _ = plan.schedule_days.get_or_create(date=day, defaults={"schedule_published_at": timezone.now()})
+        slot, _ = schedule.slots.get_or_create(period="morning", defaults={"kind": "general"})
+        slot.coaches.set(cycle.members.filter(role="coach").values_list("user_id", flat=True))
+        return plan
+
+    def upload_url(self, day):
+        return training_upload_url(self.period.pk, day, plan_id=self.plan_for(self.period, day).pk)
 
     def active_cycle(self, code="C1", **kwargs):
         cycle = self.cycle(code, **kwargs)
@@ -151,11 +161,11 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
             today = date(2026, 10, 29)
             tomorrow = today + timedelta(days=1)
             daily = TrainingLogForm(self.data(training_date=tomorrow.isoformat()),
-                                    {"document": self.upload()}, author=self.user)
+                                    {"document": self.upload()}, author=self.user, plan=self.plan_for(self.period, today))
             self.assertTrue(daily.is_valid(), daily.errors)
             self.assertEqual(daily.cleaned_data["training_date"], today)
             self.assertTrue(daily.fields["training_date"].disabled)
-            response = self.client.post(training_upload_url(self.period.pk, tomorrow), {"document": self.upload()})
+            response = self.client.post(self.upload_url(tomorrow), {"document": self.upload()})
             self.assertEqual(response.status_code, 404)
             for rejected in (today, tomorrow):
                 log = TrainingLog(training_cycle=self.period, author=self.user, training_date=rejected,
@@ -164,11 +174,13 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
                     save_training_log(log, [], backfill=True)
             yesterday = today - timedelta(days=1)
             valid = TrainingLogForm(self.data(training_date=yesterday.isoformat()),
-                                    {"document": self.upload()}, author=self.user, fixed_day=(self.period, yesterday))
+                                    {"document": self.upload()}, author=self.user, fixed_day=(self.period, yesterday),
+                                    plan=self.plan_for(self.period, yesterday))
             self.assertTrue(valid.is_valid(), valid.errors)
             self.assertEqual(valid.cleaned_data["training_date"], yesterday)
             admin_form = TrainingLogAdminForm(
-                self.data(author=self.user.pk, training_date=tomorrow.isoformat()),
+                self.data(author=self.user.pk, training_date=tomorrow.isoformat(),
+                          training_plan=self.plan_for(self.period, tomorrow).pk),
                 {"document": self.upload()},
             )
             self.assertFalse(admin_form.is_valid())
@@ -192,8 +204,9 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
     def create_log(self, user=None, **kwargs):
         data = self.data(**kwargs)
         cycle = TrainingCycle.objects.get(pk=data["training_cycle"])
+        day = date.fromisoformat(data["training_date"])
         form = TrainingLogForm(data, {"document": self.upload()}, author=user or self.user,
-                               fixed_day=(cycle, date.fromisoformat(data["training_date"])))
+                               fixed_day=(cycle, day), plan=self.plan_for(cycle, day))
         self.assertTrue(form.is_valid(), form.errors)
         return form.save()
 
@@ -202,7 +215,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         recent = self.active_cycle("RECENT", start_date=today - timedelta(days=1), end_date=None)
         TrainingCycleMember.objects.create(training_cycle=recent, user=self.user, role="competitor")
         self.active_cycle("UNJOINED", start_date=today, end_date=None)
-        response = self.client.get(reverse("training:log_create"))
+        self.assertEqual(self.client.get(reverse("training:log_create")).status_code, 404)
+        response = self.client.get(self.upload_url(today))
         form = response.context["form"]
         self.assertEqual(form["training_cycle"].value(), self.period.pk)
         self.assertNotContains(response, '<select name="training_cycle"')
@@ -219,25 +233,28 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_names_roles_original_extension_and_training_month(self):
         for user, label in [(self.user, "选手日志-夏国金"), (self.coach, "教练日志-肖威")]:
+            day = date(2026, 3, 2)
+            plan = self.plan_for(self.period, day)
             form = TrainingLogForm(self.data(), {"document": self.upload("original.PDF")}, author=user,
-                                   fixed_day=(self.period, date(2026, 3, 2)))
+                                   fixed_day=(self.period, day), plan=plan)
             self.assertTrue(form.is_valid(), form.errors)
             log = form.save()
             expected = f"网络系统管理项目2026年03月02日{label}.PDF"
             self.assertEqual(log.canonical_filename, expected)
-            self.assertEqual(log.document.name, f"logs/C1/2026/03/{expected}")
+            self.assertEqual(log.document.name, f"logs/C1/{plan.pk}/2026/03/{expected}")
             self.assertTrue(log.document.storage.exists(log.document.name))
 
     def test_duplicate_author_day_and_same_name_different_author(self):
         self.create_log()
         fixed_day = (self.period, date(2026, 3, 2))
         form = TrainingLogForm(self.data(), {"document": SimpleUploadedFile("different.txt", b"text")},
-                               author=self.user, fixed_day=fixed_day)
+                               author=self.user, fixed_day=fixed_day, plan=self.plan_for(*fixed_day))
         self.assertFalse(form.is_valid())
         self.assertIn(DUPLICATE_LOG_MESSAGE, str(form.errors))
         other = User.objects.create_user("same_name", last_name="夏", first_name="国金")
         TrainingCycleMember.objects.create(training_cycle=self.period, user=other, role="competitor", is_current=True)
-        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=other, fixed_day=fixed_day)
+        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=other, fixed_day=fixed_day,
+                               plan=self.plan_for(*fixed_day))
         self.assertFalse(form.is_valid())
         self.assertIn(DUPLICATE_LOG_MESSAGE, str(form.errors))
 
@@ -246,7 +263,21 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         other = self.active_cycle("OTHER", end_date=None)
         TrainingCycleMember.objects.create(training_cycle=other, user=self.user, role="competitor")
         log = self.create_log(training_cycle=other.pk)
-        self.assertIn("logs/OTHER/2026/03/", log.document.name)
+        self.assertIn(f"logs/OTHER/{log.training_plan_id}/2026/03/", log.document.name)
+
+    def test_upload_same_author_and_date_to_two_overlapping_plans(self):
+        day = timezone.localdate()
+        first = self.plan_for(self.period, day)
+        second = self.plan_for(self.period, day - timedelta(days=1))
+        schedule = second.schedule_days.create(date=day, schedule_published_at=timezone.now())
+        schedule.slots.create(period="morning", kind="general")
+        for plan in (first, second):
+            result = self.client.post(training_upload_url(self.period.pk, day, plan_id=plan.pk), {"document": self.upload()})
+            self.assertEqual(result.status_code, 302, getattr(result, "context", {}))
+        logs = list(TrainingLog.objects.filter(author=self.user, training_date=day))
+        self.assertEqual({log.training_plan_id for log in logs}, {first.pk, second.pk})
+        self.assertEqual(len({log.document.name for log in logs}), 2)
+        self.assertEqual(len({log.canonical_filename for log in logs}), 1)
 
     def test_membership_always_required_and_real_name_required_only_for_file(self):
         outsider = User.objects.create_user("outsider", last_name="张", first_name="三")
@@ -256,7 +287,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertFalse(TrainingLogForm(self.data(), author=outsider).is_valid())
         self.user.first_name = self.user.last_name = ""
         self.user.save()
-        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user)
+        form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user,
+                               plan=self.plan_for(self.period, timezone.localdate()))
         self.assertFalse(form.is_valid())
         self.assertIn("真实姓名", str(form.errors))
         form = TrainingLogForm(self.data(), author=self.user)
@@ -281,7 +313,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
             with self.assertRaisesMessage(ValidationError, "请上传日志文件"):
                 save_training_log(log, [], backfill=fixed_day is not None)
         self.assertFalse(TrainingLog.objects.exists())
-        for url in (reverse("training:log_create"), training_upload_url(self.period.pk, past_day)):
+        for url in (self.upload_url(timezone.localdate()), self.upload_url(past_day)):
             response = self.client.get(url)
             self.assertTemplateUsed(response, "common/form.html")
             self.assertTemplateUsed(response, "components/file_upload.html")
@@ -293,7 +325,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
     def test_daily_and_backfill_uploads_require_pdf_extension_and_signature(self):
         self.enterContext(patch("django.utils.timezone.localdate", return_value=date(2026, 3, 3)))
         for day, backfill in ((date(2026, 3, 3), False), (date(2026, 3, 2), True)):
-            upload_page = self.client.get(training_upload_url(self.period.pk, day))
+            upload_page = self.client.get(self.upload_url(day))
             form = BeautifulSoup(upload_page.content, "html.parser").select_one('form[enctype="multipart/form-data"]')
             url = form["action"]
             for filename, content, message in (
@@ -390,12 +422,10 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         self.assertEqual(download.status_code, 200)
         self.assertTrue(download["Content-Disposition"].startswith("attachment;"))
 
-    def test_delete_requires_permission_and_confirmation_and_cleans_file(self):
+    def test_owner_can_confirm_delete_with_view_permission_and_cleans_file(self):
         self.publish_log_plan()
         log = self.create_log()
         url = reverse("training:log_delete", args=[log.pk])
-        self.assertEqual(self.client.post(url).status_code, 403)
-        self.grant(self.user, "delete_traininglog")
         self.assertEqual(self.client.get(url).status_code, 200)
         self.assertTrue(TrainingLog.objects.filter(pk=log.pk).exists())
         name, storage = log.document.name, log.document.storage
@@ -428,7 +458,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
     def test_database_unique_filename_and_storage_no_random_suffix(self):
         log = self.create_log()
         with self.assertRaises(IntegrityError), transaction.atomic():
-            TrainingLog.objects.create(training_cycle=self.period, author=self.coach, training_date=date(2026, 3, 2),
+            TrainingLog.objects.create(training_cycle=self.period, training_plan=log.training_plan, author=self.coach, training_date=date(2026, 3, 2),
                                        topic="重复", canonical_filename=log.canonical_filename)
         with self.assertRaises(ValidationError):
             log.document.storage.save(log.document.name, self.upload())
@@ -436,7 +466,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_failed_save_cleans_new_file_and_record(self):
         form = TrainingLogForm(self.data(), {"document": self.upload()}, author=self.user,
-                               fixed_day=(self.period, date(2026, 3, 2)))
+                               fixed_day=(self.period, date(2026, 3, 2)), plan=self.plan_for(self.period, date(2026, 3, 2)))
         self.assertTrue(form.is_valid(), form.errors)
         original_save = TrainingLog.save
 
@@ -467,7 +497,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_service_rejects_duplicate_day_before_writing_file(self):
         self.create_log()
-        log = TrainingLog(training_cycle=self.period, author=self.user, training_date=date(2026, 3, 2),
+        log = TrainingLog(training_cycle=self.period, training_plan=self.plan_for(self.period, date(2026, 3, 2)),
+                          author=self.user, training_date=date(2026, 3, 2),
                           topic="并发重复", document=self.upload())
         with self.assertRaisesMessage(ValidationError, DUPLICATE_LOG_MESSAGE):
             save_training_log(log, [], backfill=True)
@@ -475,7 +506,7 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_http_upload_duplicate_and_delete_return_to_list(self):
         self.publish_log_plan()
-        url = training_upload_url(self.period.pk, date(2026, 3, 2))
+        url = self.upload_url(date(2026, 3, 2))
         response = self.client.post(url, self.data(document=self.upload()))
         log = TrainingLog.objects.get(author=self.user)
         self.assertRedirects(response, reverse("training:log_detail", args=[log.pk]))
@@ -487,14 +518,15 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(reverse("training:log_delete", args=[log.pk]), follow=True)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "上传训练日志")
+        self.assertNotContains(response, "上传训练日志")
         self.assertContains(response, "已删除训练日志及其附件")
 
     def test_orphaned_storage_collision_returns_form_error_without_new_record(self):
-        filename = "logs/C1/2026/03/网络系统管理项目2026年03月02日选手日志-夏国金.pdf"
+        plan = self.plan_for(self.period, date(2026, 3, 2))
+        filename = f"logs/C1/{plan.pk}/2026/03/网络系统管理项目2026年03月02日选手日志-夏国金.pdf"
         storage = TrainingLog._meta.get_field("document").storage
         storage.save(filename, self.upload())
-        url = training_upload_url(self.period.pk, date(2026, 3, 2))
+        url = self.upload_url(date(2026, 3, 2))
         response = self.client.post(url, self.data(document=self.upload()))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, DUPLICATE_LOG_MESSAGE)
@@ -518,7 +550,8 @@ class TrainingLogWorkflowTests(TrainingFixtureMixin, TestCase):
 
     def test_daily_submission_ignores_posted_date_and_backfill_flag(self):
         form = TrainingLogForm(self.data(training_date="2026-03-02", topic="", summary="", is_backfill=True),
-                               {"document": self.upload()}, author=self.user)
+                               {"document": self.upload()}, author=self.user,
+                               plan=self.plan_for(self.period, timezone.localdate()))
         self.assertTrue(form.is_valid(), form.errors)
         log = form.save()
         self.assertEqual(log.training_date, timezone.localdate())

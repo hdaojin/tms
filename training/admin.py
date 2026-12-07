@@ -2,9 +2,10 @@ from django.contrib import admin
 from django import forms
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.utils import timezone
 from accounts.services.users import get_user_display_name
 from core.uploads import TRAINING_LOG_UPLOAD_SPEC
-from .log_management import delete_training_logs
+from .log_management import delete_training_logs, lock_log_plans
 from .models import (
     TaskExecution,
     TaskExecutionAttachment,
@@ -26,11 +27,10 @@ from .models import (
     TrainingScheduleDay,
     TrainingScheduleSlot,
 )
-from .services import save_cycle_member, validate_new_log
+from .services import save_cycle_member, save_training_log, validate_log_plan, validate_new_log
 from .selectors import training_logs_deletable_by
 from .models import TrainingPeriodConfig, TrainingPlanParticipant, TrainingAssignmentCoach, PersonalTrainingTask, TrainingProgress, TrainingProgressRevision, TrainingProgressAttachment, TrainingStateChange, TrainingCoachFeedback
 
-admin.site.register(TrainingLogExecution)
 
 
 @admin.register(TrainingCycle)
@@ -189,11 +189,19 @@ class TrainingLogAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "document" not in self.fields:
+            return
+        self.fields["training_plan"].required = not self.instance.pk
         self.fields["document"].required = not self.instance.pk
         self.fields["document"].widget.attrs.update(TRAINING_LOG_UPLOAD_SPEC.widget_attrs())
         self.fields["document"].help_text = TRAINING_LOG_UPLOAD_SPEC.help_text("上传日志文件")
         if self.instance.pk:
-            self.fields["training_cycle"].disabled = True
+            for field in ("training_cycle", "training_plan", "author"):
+                self.fields[field].disabled = True
+            if self.instance.training_plan_id or self.instance.document:
+                self.fields["training_date"].disabled = True
+            if self.instance.document:
+                self.fields["document"].disabled = True
 
     def _get_validation_exclusions(self):
         exclusions = super()._get_validation_exclusions()
@@ -203,9 +211,13 @@ class TrainingLogAdminForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        if not self.instance.pk and all(cleaned.get(key) for key in ("author", "training_cycle", "training_date")):
-            validate_new_log(TrainingLog(**{key: cleaned[key] for key in
-                                          ("author", "training_cycle", "training_date")}))
+        keys = ("author", "training_cycle", "training_date", "training_plan")
+        if not self.instance.pk and all(cleaned.get(key) for key in keys):
+            log = TrainingLog(**{key: cleaned[key] for key in keys})
+            if log.training_plan.training_cycle_id != log.training_cycle_id:
+                raise ValidationError("训练计划与训练周期不一致。")
+            validate_new_log(log, backfill=log.training_date < timezone.localdate())
+            validate_log_plan(log.training_plan, log.author, log.training_date)
         return cleaned
 
 
@@ -223,10 +235,17 @@ class TrainingLogAdmin(admin.ModelAdmin):
     )
     date_hierarchy = "training_date"
     readonly_fields = ("created_at", "updated_at")
-    fields = ("training_cycle", "author", "training_date", "topic", "summary", "document", "created_at", "updated_at")
+    fields = ("training_cycle", "training_plan", "author", "training_date", "topic", "summary", "document", "created_at", "updated_at")
 
     def has_change_permission(self, request, obj=None):
-        return (obj is None or not obj.online_document) and super().has_change_permission(request, obj)
+        editable = obj is None or (not obj.online_document and (not obj.training_plan_id or not obj.training_plan.logs_locked))
+        return editable and super().has_change_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        try:
+            save_training_log(obj, list(obj.executions.all()) if change else (), backfill=obj.training_date < timezone.localdate())
+        except ValidationError as exc:
+            raise PermissionDenied from exc
 
     def has_delete_permission(self, request, obj=None):
         if not super().has_delete_permission(request, obj):
@@ -258,6 +277,40 @@ class TrainingLogAdmin(admin.ModelAdmin):
     @admin.display(description="有附件", boolean=True)
     def has_document(self, obj):
         return bool(obj.document)
+
+
+@admin.register(TrainingLogExecution)
+class TrainingLogExecutionAdmin(admin.ModelAdmin):
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and not self._locked(obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj) and not self._locked(obj)
+
+    def _locked(self, obj):
+        return bool(obj and obj.training_log.training_plan_id and obj.training_log.training_plan.logs_locked)
+
+    def _ensure_writable(self, ids):
+        if any(plan.logs_locked for plan in lock_log_plans(TrainingLog.objects.filter(pk__in=ids))):
+            raise PermissionDenied("该计划的训练日志已归档锁定。")
+
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        ids = {obj.training_log_id}
+        if change:
+            ids.add(TrainingLogExecution.objects.values_list("training_log_id", flat=True).get(pk=obj.pk))
+        self._ensure_writable(ids)
+        super().save_model(request, obj, form, change)
+
+    @transaction.atomic
+    def delete_model(self, request, obj):
+        self._ensure_writable([obj.training_log_id])
+        super().delete_model(request, obj)
+
+    @transaction.atomic
+    def delete_queryset(self, request, queryset):
+        self._ensure_writable(queryset.values_list("training_log_id", flat=True))
+        super().delete_queryset(request, queryset)
 
 
 @admin.register(TrainingLogPrompt)

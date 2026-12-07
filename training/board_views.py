@@ -18,11 +18,11 @@ from core.utils.mixins import TitleMixin
 from .board_selectors import public_board_plans
 from .checklists import completion_counts
 from .daily_progress import displayed_execution_status
-from .daily_progress import LOG_COMPLETION_REQUIRED, log_completion_pending, training_day_is_available, training_day_url, training_upload_url
+from .daily_progress import LOG_COMPLETION_REQUIRED, pending_log_completion_days, training_day_is_available, training_day_url, training_upload_url
 from .models import TaskExecution, TrainingLog, TrainingPlan, TrainingPlanStaff, TrainingProgress, TrainingScheduleSlot, TrainingTask
 from .process import is_personal_training_day, personal_tasks_for
 from .scheduling import visible_plans
-from .selectors import plan_priority_order, visible_task_executions_for, visible_training_tasks_for
+from .selectors import log_submission_days_for, plan_priority_order, visible_task_executions_for, visible_training_tasks_for
 from .training_return import with_training_return
 
 
@@ -115,7 +115,9 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
         if coach_view:
             related_plans = TrainingPlan.objects.filter(
                 Q(pk__in=related_plans.values("pk")) | Q(pk__in=personal_plan_ids)
-            )
+                | Q(published_at__isnull=False, schedule_days__schedule_published_at__isnull=False,
+                    schedule_days__slots__coaches=user)
+            ).distinct()
         else:
             related_plans = plans.filter(
                 Q(pk__in=related_plans.values("pk")) | Q(pk__in=own_plans.values("pk"))
@@ -216,24 +218,30 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
         can_view_progress = user.has_perms(("training.view_taskexecution", "training.view_trainingprogress"))
         can_add_log = user.has_perm("training.add_traininglog")
         can_view_log = user.has_perm("training.view_traininglog")
-        submitted_dates = Q(training_date__in=dated_tasks)
+        log_days = set()
+        pending_days = set()
+        submitted = {}
         if not scope:
             dated_tasks.setdefault(day, [])
-            submitted_dates = Q(training_date=day)
-        elif selected_plan:
-            plan_dates = Q(training_date__range=(selected_plan.start_date, selected_plan.end_date))
-            if scope == "week":
-                plan_dates &= Q(training_date__range=(week_start, week_end))
-            submitted_dates |= plan_dates
         if selected_plan:
-            submitted_dates &= Q(training_cycle_id=selected_plan.training_cycle_id)
-        submitted_by_date = defaultdict(dict)
-        for cycle_id, log_day, pk in TrainingLog.objects.filter(
-            submitted_dates, author=user, training_cycle_id__in=members,
-        ).values_list("training_cycle_id", "training_date", "pk"):
-            submitted_by_date[log_day][cycle_id] = pk
+            start, end = (week_start, week_end) if scope == "week" else (
+                (selected_plan.start_date, selected_plan.end_date) if scope else (day, day)
+            )
+            submitted = dict(TrainingLog.objects.filter(
+                training_plan=selected_plan, author=user, training_date__range=(start, end),
+            ).values_list("training_date", "pk"))
             if can_view_log:
-                dated_tasks.setdefault(log_day, [])
+                for log_day in submitted:
+                    dated_tasks.setdefault(log_day, [])
+            if can_add_log and selected_plan.published_at and not selected_plan.logs_locked:
+                member = members.get(selected_plan.training_cycle_id)
+                log_days = {
+                    log_day for log_day in log_submission_days_for(user, selected_plan, start, end)
+                    if training_day_is_available(member, log_day, today)
+                }
+                for log_day in log_days:
+                    dated_tasks.setdefault(log_day, [])
+                pending_days = pending_log_completion_days(user, selected_plan.training_cycle_id, log_days, plan_id=selected_plan.pk)
         date_groups = []
         for current_day, group in sorted(dated_tasks.items()):
             rows = {}
@@ -286,29 +294,27 @@ class MyTrainingView(TitleMixin, PermissionRequiredMixin, TemplateView):
                     row["completion"] = [("", result)]
             actions = []
             scheduled_cycles = {task.training_plan.training_cycle_id for task in group if task.schedule_slot_id}
-            official_cycles = {
-                task.training_plan.training_cycle_id for task in group if task.status == TrainingTask.Status.PUBLISHED
-            }
-            submitted = submitted_by_date[current_day]
-            cycle_ids = official_cycles | (submitted.keys() if can_view_log else set())
+            log_id = submitted.get(current_day)
+            cycle_ids = scheduled_cycles | ({selected_plan.training_cycle_id} if selected_plan and (
+                current_day in log_days or (log_id and can_view_log)
+            ) else set())
             for cycle_id in sorted(cycle_ids):
                 member = members.get(cycle_id)
                 available = training_day_is_available(member, current_day, today)
-                log_id = submitted.get(cycle_id)
                 if not available and not (log_id and can_view_log):
                     continue
                 cycle = member.training_cycle
-                can_submit = available and not log_id and can_add_log and cycle_id in official_cycles
-                pending = can_submit and log_completion_pending(user, cycle_id, current_day)
+                can_submit = available and not log_id and current_day in log_days
+                pending = can_submit and current_day in pending_days
                 actions.append({
                     "cycle": cycle.name if len(cycle_ids) > 1 else "",
                     "log_blocked": LOG_COMPLETION_REQUIRED if pending else "",
                     "completion": training_day_url("training:daily_progress", cycle_id, current_day)
                     if available and can_view_progress and (cycle_id in scheduled_cycles or pending)
                     and member.role == member.Role.COMPETITOR and not coach_view else "",
-                    "log": training_day_url("training:log_ai_start", cycle_id, current_day)
+                    "log": training_day_url("training:log_ai_start", cycle_id, current_day, plan_id=selected_plan.pk)
                     if can_submit and can_view_progress else "",
-                    "upload": training_upload_url(cycle_id, current_day) if can_submit else "",
+                    "upload": training_upload_url(cycle_id, current_day, plan_id=selected_plan.pk) if can_submit else "",
                     "submitted": reverse("training:log_detail", args=[log_id])
                     if log_id and can_view_log else "",
                 })
