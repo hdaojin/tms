@@ -57,11 +57,11 @@
     <caption class="sr-only">{{ week_begin|date:"Y年n月j日" }} 至 {{ week_end|date:"Y年n月j日" }}训练安排</caption>
     <thead class="hidden bg-base-200 text-sm lg:table-header-group">
       <tr>
-        <th scope="col" class="w-[16%] px-3 py-2.5 text-left">日期</th>
-        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-left">早读</th>
-        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-left">上午</th>
-        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-left">下午</th>
-        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-left">晚上</th>
+        <th scope="col" class="w-[16%] px-3 py-2.5 text-center align-middle">日期</th>
+        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-center align-middle">早读</th>
+        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-center align-middle">上午</th>
+        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-center align-middle">下午</th>
+        <th scope="col" class="border-l border-base-300 px-3 py-2.5 text-center align-middle">晚上</th>
       </tr>
     </thead>
     {% for month in months %}
@@ -74,7 +74,7 @@
       <tbody id="plan-week-{{ week.first|date:'Y-m-d' }}" class="block lg:table-row-group" data-plan-week-group>
       {% for day in week.days %}
       <tr id="plan-day-{{ day.date|date:'Y-m-d' }}" class="block scroll-mt-20 pt-2 lg:table-row lg:pt-0{% if day.date == selected_day %} lg:bg-primary/5{% endif %}" data-week-day="{{ day.date|date:'Y-m-d' }}">
-        <th scope="row" class="block px-1 pb-3 text-left align-top lg:table-cell lg:border-t lg:border-base-300 lg:p-3 {% if day.date == selected_day %}lg:border-l-2 lg:border-l-primary{% endif %}">
+        <th scope="row" class="mb-2 block rounded-box border border-base-300 px-3 py-2.5 text-center align-middle lg:mb-0 lg:table-cell lg:rounded-none lg:border-0 lg:border-t">
           {% include "training/plan_week_day.html" %}
         </th>
         {% include "training/plan_week_slot.html" with slot=day.week_slots.early period="早读" %}

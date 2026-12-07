@@ -690,6 +690,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         url = reverse("training:plan_cell_edit", args=[self.plan.pk, "day", self.day.pk])
         form = self.client.get(url, HTTP_HX_REQUEST="true")
         self.assertContains(form, "值班与备注")
+        self.assertContains(form, '<details class="min-w-0">\n          <summary class="cursor-pointer text-xs">备注</summary>')
         data = {"object_id": self.day.pk, "revision": form.context["form"].initial["revision"],
                 "duty_all": "on", "note": "新值班备注", "position": "q=新值班"}
         saved = self.client.post(url, data, HTTP_HX_REQUEST="true")
@@ -701,6 +702,7 @@ class ScheduleTests(TrainingFixtureMixin, TestCase):
         stale = self.client.post(url, data | {"note": "别人的改动"}, HTTP_HX_REQUEST="true")
         self.assertContains(stale, "记录已被更新")
         self.assertContains(stale, "别人的改动")
+        self.assertContains(stale, '<details class="min-w-0" open>\n          <summary class="cursor-pointer text-xs">备注</summary>')
         self.day.refresh_from_db()
         self.assertEqual(self.day.note, "新值班备注")
 

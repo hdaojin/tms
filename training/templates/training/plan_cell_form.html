@@ -26,11 +26,19 @@
         {% endif %}
         <fieldset class="min-w-0" data-people-field="{{ field.name }}">
           <legend class="text-xs">{{ field.label }}</legend>
-          <div class="grid max-h-24 gap-1 overflow-auto rounded-field border border-base-300 bg-base-200/40 p-1.5">
-            {% for person in field %}<label class="flex min-w-0 items-start gap-1.5 text-xs">{{ person.tag }}<span class="wrap-anywhere" data-coach-label>{{ person.choice_label }}</span></label>{% endfor %}
+          <div class="flex flex-wrap gap-x-3 gap-y-1.5 rounded-field border border-base-300 bg-base-200/40 p-1.5">
+            {% for person in field %}<label class="flex max-w-full min-w-0 items-center gap-1.5 text-xs">{{ person.tag }}<span class="wrap-anywhere" data-coach-label>{{ person.choice_label }}</span></label>{% endfor %}
           </div>
         </fieldset>
         {% if field.name == 'coaches' %}</details>{% endif %}
+      {% elif field.name == 'note' %}
+        <details class="min-w-0"{% if field.errors or form.is_bound and 'note' in form.changed_data %} open{% endif %}>
+          <summary class="cursor-pointer text-xs">{{ field.label }}</summary>
+          <label class="mt-1 block">
+            <span class="sr-only">{{ field.label }}</span>
+            {{ field }}
+          </label>
+        </details>
       {% else %}
       <label class="{% if field.name == 'duty_all' %}flex items-center gap-2{% else %}grid min-w-0 gap-0.5{% endif %} text-xs">
         {% if field.name == 'duty_all' %}{{ field }}{% endif %}
